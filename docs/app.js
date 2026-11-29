@@ -635,8 +635,6 @@
     const placeOf = {};
     steps.forEach(step => step.ids.forEach(id => { placeOf[id] = step.place; }));
 
-    const winnerColor = winners[0].color;
-    const winnerTextColor = getTextColor(winnerColor);
     const winnerName = winners.map(p => escapeHtml(nameOf(p))).join(' & ');
     const sound = state.soundEnabled;
 
@@ -645,23 +643,16 @@
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-label', 'Final results');
 
-    const standingsHtml = sorted.map((p, i) => {
-      const opacity = i === 0 ? 0.15 : 0.08;
-      const finalBg = winnerTextColor === '#FFFFFF'
-        ? `rgba(255,255,255,${opacity})`
-        : `rgba(0,0,0,${opacity})`;
-      return `<div class="celebration-standing-row pending" data-id="${escapeHtml(p.id)}"
-        style="--final-bg:${finalBg};--row-bg:rgba(255,255,255,0.08);--player-bg:${p.color};--player-fg:${getTextColor(p.color)}">
+    // Rows are the scoreboard's own bars: player color, same sizes.
+    const standingsHtml = sorted.map(p => `<div class="celebration-standing-row pending" data-id="${escapeHtml(p.id)}"
+        style="--player-bg:${p.color};--player-fg:${getTextColor(p.color)}">
         <span class="standing-rank">${placeOf[p.id]}.</span>
-        <span class="standing-dot" aria-hidden="true"></span>
         <span class="standing-name">${escapeHtml(nameOf(p))}</span>
         <span class="standing-hidden" aria-hidden="true">?</span>
         <span class="standing-score">${p.score}</span>
-      </div>`;
-    }).join('');
+      </div>`).join('');
 
     overlay.innerHTML = `
-      <div class="celebration-flood" style="background:${winnerColor}"></div>
       <canvas class="celebration-confetti" id="confetti-canvas"></canvas>
       <div class="celebration-content">
         <div class="reveal-mic" aria-hidden="true">🎤</div>
@@ -716,19 +707,8 @@
     function finish(winnerStep) {
       if (finished) return;
       finished = true;
-      // The winner's color floods out from the mic, where the trophy appears.
-      const flood = overlay.querySelector('.celebration-flood');
-      if (mic) {
-        const r = mic.getBoundingClientRect();
-        flood.style.setProperty('--flood-x', `${r.left + r.width / 2}px`);
-        flood.style.setProperty('--flood-y', `${r.top + r.height / 2}px`);
-      }
       overlay.classList.remove('revealing', 'drumrolling');
       overlay.classList.add('finished');
-      overlay.style.color = winnerTextColor;
-      overlay.querySelectorAll('.celebration-standing-row').forEach(row => {
-        row.style.setProperty('--row-bg', row.style.getPropertyValue('--final-bg'));
-      });
       overlay.querySelectorAll('.celebration-standing-row').forEach(row => row.classList.remove('pending'));
       if (!prefersReducedMotion()) startConfetti(document.getElementById('confetti-canvas'));
       playWinnerFanfare();

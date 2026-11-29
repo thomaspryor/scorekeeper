@@ -149,10 +149,23 @@ try {
   await page.evaluate(() => window.__voices.pop());
 
   // Skip jumps straight to the winner.
+  const boardRow = await page.evaluate(() => {
+    const r = document.querySelector('.player-row');
+    return { height: r.getBoundingClientRect().height, width: r.getBoundingClientRect().width,
+      bg: getComputedStyle(r).backgroundColor, font: getComputedStyle(r.querySelector('.player-name')).fontSize };
+  });
   await page.click('#btn-end-game');
   await page.click('.btn-skip-reveal');
   check(await page.isVisible('.celebration-winner-name'), 'skip shows the winner at once');
   check(await page.locator('.celebration-standing-row.pending').count() === 0, 'skip reveals every place');
+  // The end screen's rows are the scoreboard's bars: same size, color and name font.
+  const endRow = await page.evaluate(id => {
+    const r = document.querySelector(`.celebration-standing-row[data-id="${id}"]`);
+    return { height: r.getBoundingClientRect().height, width: r.getBoundingClientRect().width,
+      bg: getComputedStyle(r).backgroundColor, font: getComputedStyle(r.querySelector('.standing-name')).fontSize };
+  }, await page.getAttribute('.player-row', 'data-id'));
+  check(JSON.stringify(endRow) === JSON.stringify(boardRow),
+    `end screen rows match the scoreboard rows (${JSON.stringify(endRow)} vs ${JSON.stringify(boardRow)})`);
   await page.click('.btn-undo-end');
 
   // An "Undo" toast must close once another step is recorded, or its button

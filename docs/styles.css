@@ -1246,7 +1246,7 @@ html, body {
 }
 
 .celebration-confetti {
-  position: absolute;
+  position: fixed;
   top: 0;
   left: 0;
   right: 0;
@@ -1311,43 +1311,51 @@ html, body {
 }
 
 .celebration-standings {
-  width: 100%;
+  /* Edge to edge, like the scoreboard, even though the column around it is narrow */
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
+  margin-right: calc(50% - 50vw);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
   margin-top: 8px;
   animation: winnerReveal 0.4s ease-out 0.55s both;
 }
 
+/* Same bars as the scoreboard (.player-row): full width, player color, no gaps */
 .celebration-standing-row {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 6px 12px;
-  border-radius: 8px;
-  font-weight: 600;
-  font-size: 0.9rem;
-  background: var(--row-bg, var(--final-bg));
-  transition: background 0.6s, color 0.6s;
+  gap: 8px;
+  min-height: 72px; /* a scoreboard row: 50px buttons + padding + borders */
+  padding: 8px 16px;
+  background: var(--player-bg);
+  color: var(--player-fg);
+  border-top: 3px solid rgba(255, 255, 255, 0.2);
+  border-bottom: 3px solid rgba(0, 0, 0, 0.3);
+  font-weight: 700;
+  text-align: left;
 }
 
 .celebration-standing-row .standing-rank {
+  font-size: 1.1rem;
   opacity: 0.6;
-  margin-right: 8px;
-  min-width: 24px;
+  min-width: 28px;
 }
 
 .celebration-standing-row .standing-name {
   flex: 1;
-  text-align: left;
+  font-size: 1.4rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .celebration-standing-row .standing-score {
+  font-size: 1.8rem;
   font-variant-numeric: tabular-nums;
-  margin-left: 12px;
 }
 
 .celebration-buttons {
@@ -1389,7 +1397,7 @@ html, body {
 }
 
 .celebration-btn.btn-new-game-end {
-  background: rgba(0, 0, 0, 0.3);
+  background: rgba(255, 255, 255, 0.15);
   color: inherit;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
@@ -1397,22 +1405,17 @@ html, body {
 
 /* Countdown from last place (.revealing), then the winner (.finished).
    One layout for both: the header slot holds the mic and caption, then the
-   trophy and winner; rows look the same; the winner's color floods in. */
+   trophy and winner; the rows are the scoreboard's bars in both phases. */
 .celebration-overlay {
-  background: #111;
+  background: #000;
   color: #fff;
+  overflow-y: auto;
+  justify-content: flex-start;
 }
 
-.celebration-flood {
-  position: absolute;
-  inset: 0;
-  clip-path: circle(0 at var(--flood-x, 50%) var(--flood-y, 50%));
-  transition: clip-path 0.8s cubic-bezier(0.5, 0, 0.2, 1);
-  pointer-events: none;
-}
-
-.finished .celebration-flood {
-  clip-path: circle(150vmax at var(--flood-x, 50%) var(--flood-y, 50%));
+/* Centered when it fits, scrolls from the top when a big game doesn't */
+.celebration-content {
+  margin: auto 0;
 }
 
 .reveal-mic,
@@ -1469,43 +1472,33 @@ html, body {
   animation: winnerReveal 0.35s ease-out both;
 }
 
-.standing-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  margin-right: 10px;
-  background: var(--player-bg);
-  box-shadow: 0 0 0 2px rgba(127, 127, 127, 0.45);
+/* Not announced yet: a dark bar with a "?" */
+.revealing .celebration-standing-row.pending {
+  background: #1c1c1c;
+  color: #fff;
+  border-top-color: rgba(255, 255, 255, 0.06);
 }
 
 .revealing .celebration-standing-row.pending .standing-name,
-.revealing .celebration-standing-row.pending .standing-score,
-.revealing .celebration-standing-row.pending .standing-dot {
-  visibility: hidden;
-}
-
-.revealing .celebration-standing-row.pending .standing-name {
+.revealing .celebration-standing-row.pending .standing-score {
   display: none;
 }
 
 .revealing .celebration-standing-row.pending .standing-hidden {
   display: block;
   flex: 1;
-  text-align: left;
+  font-size: 1.4rem;
   opacity: 0.4;
 }
 
-/* A revealed row flashes its player's color, then settles like the rest */
+/* A revealed bar flips into place in its player's color */
 .revealing .celebration-standing-row.revealed {
-  animation: rowReveal 1.4s ease-out both;
+  animation: rowReveal 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) both;
 }
 
 @keyframes rowReveal {
-  0% { transform: scale(0.85) rotateX(80deg); background: var(--player-bg); color: var(--player-fg); }
-  20% { transform: scale(1.04) rotateX(0); background: var(--player-bg); color: var(--player-fg); }
-  45% { transform: scale(1); background: var(--player-bg); color: var(--player-fg); }
-  100% { transform: scale(1); }
+  0% { transform: scale(0.9) rotateX(85deg); }
+  100% { transform: scale(1) rotateX(0); }
 }
 
 .revealing .btn-skip-reveal {
@@ -1519,11 +1512,9 @@ html, body {
 
 @media (prefers-reduced-motion: reduce) {
   .drumrolling .reveal-mic,
-  .reveal-caption.pop {
+  .reveal-caption.pop,
+  .revealing .celebration-standing-row.revealed {
     animation: none;
-  }
-  .celebration-flood {
-    transition: none;
   }
 }
 
@@ -1575,9 +1566,19 @@ html, body {
     font-size: 1.5rem;
   }
 
+  /* Match the scoreboard's short landscape rows */
   .celebration-standing-row {
-    padding: 3px 10px;
-    font-size: 0.8rem;
+    min-height: 38px;
+    padding: 2px 12px;
+  }
+
+  .celebration-standing-row .standing-name,
+  .celebration-standing-row .standing-hidden {
+    font-size: 1rem;
+  }
+
+  .celebration-standing-row .standing-score {
+    font-size: 1.3rem;
   }
 
   .celebration-btn {

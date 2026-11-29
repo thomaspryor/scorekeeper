@@ -136,7 +136,18 @@
 
   function initAudio() {
     // Unlock on every user gesture type
-    const unlock = () => ensureAudio();
+    const unlock = () => {
+      ensureAudio();
+      // Fetch the announcer ahead of End Game, once there's a game to end.
+      if (state.soundEnabled && state.players.length >= 2 && !announcer && !announcerLoading) {
+        setTimeout(loadAnnouncer, 2000);
+      }
+    };
+    if (window.speechSynthesis) {
+      try {
+        window.speechSynthesis.addEventListener('voiceschanged', () => { bestVoice = undefined; });
+      } catch (e) { /* not supported */ }
+    }
     document.addEventListener('touchstart', unlock, true);
     document.addEventListener('touchend', unlock, true);
     document.addEventListener('mousedown', unlock, true);
@@ -393,6 +404,31 @@
     return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   }
 
+  // Announcer clips (docs/voice/announcer.json; ids in scripts/announcer/README.md).
+  // A part is { clip: id } or { say: text } for the phone's voice (names).
+  const RECORDED_PLACES = 20;
+
+  function numberVoice(n) {
+    if (n < 0) return [{ clip: 'minus' }, ...numberVoice(-n)];
+    if (n <= 100) return [{ clip: `n${n}` }];
+    if (n >= 1000000) return [{ say: String(n) }];
+    const parts = [];
+    const thousands = Math.floor(n / 1000), rest = n % 1000;
+    if (thousands > 0) parts.push(...numberVoice(thousands), { clip: 'thousand' });
+    if (Math.floor(rest / 100) > 0) parts.push({ clip: `h${Math.floor(rest / 100)}` });
+    if (rest % 100 > 0) parts.push({ clip: `n${rest % 100}` });
+    return parts;
+  }
+
+  function scoreVoice(score, alternate, each) {
+    if (alternate) return [{ clip: 'with-score-of' }, ...numberVoice(score), ...(each ? [{ clip: 'each' }] : [])];
+    const single = Math.abs(score) === 1;
+    const unit = each
+      ? (single ? [{ clip: 'point' }, { clip: 'each' }] : [{ clip: 'points-each' }])
+      : [{ clip: single ? 'point' : 'points' }];
+    return [{ clip: 'with' }, ...numberVoice(score), ...unit];
+  }
+
   // Speech engines spell out short all-caps words, so "MAYA" is read as "Maya".
   // Initials like "TJ" (under three letters) stay as typed.
   function speakableName(name) {
@@ -422,12 +458,19 @@
       const line = who => tied
         ? `Tied for ${placeWord} place, ${score}, are ${who}.`
         : `In ${placeWord} place, ${score}, is ${who}.`;
+      const spokenNames = listNames(group.players.map(p => speakableName(nameOf(p))));
+      const opener = isLast
+        ? { clip: tied ? 'tied-last' : 'in-last' }
+        : group.place <= RECORDED_PLACES
+          ? { clip: `${tied ? 'tied' : 'in'}-${group.place}` }
+          : { say: tied ? `Tied for ${placeWord} place,` : `In ${placeWord} place,` };
       steps.push({
         kind: 'place',
         ids: group.players.map(p => p.id),
         place: group.place,
         caption: line(listNames(group.players.map(nameOf))),
-        speech: line(listNames(group.players.map(p => speakableName(nameOf(p))))),
+        speech: line(spokenNames),
+        voice: [opener, ...scoreVoice(s, i % 2 === 1, tied), { clip: tied ? 'are' : 'is' }, { say: spokenNames }],
         isLast
       });
     });
@@ -435,7 +478,8 @@
     const winners = groups[0].players;
     const ids = winners.map(p => p.id);
     const drumroll = winners.length > 1 ? 'And the winners are…' : 'And the winner is…';
-    steps.push({ kind: 'drumroll', ids, place: 1, caption: drumroll, speech: drumroll, isLast: false });
+    steps.push({ kind: 'drumroll', ids, place: 1, caption: drumroll, speech: drumroll,
+      voice: [{ clip: winners.length > 1 ? 'winners-are' : 'winner-is' }], isLast: false });
     const points = pointsPhrase(winners[0].score);
     const winnerLine = who => winners.length > 1 ? `${who}, tied with ${points}!` : `${who}, with ${points}!`;
     steps.push({
@@ -444,9 +488,92 @@
       place: 1,
       caption: winnerLine(listNames(winners.map(nameOf))),
       speech: winnerLine(listNames(winners.map(p => speakableName(nameOf(p))))),
+      voice: [
+        { say: listNames(winners.map(p => speakableName(nameOf(p)))) },
+        { clip: winners.length > 1 ? 'tied-with' : 'with-x' },
+        ...numberVoice(winners[0].score),
+        { clip: Math.abs(winners[0].score) === 1 ? 'point-x' : 'points-x' }
+      ],
       isLast: false
     });
     return steps;
+  }
+
+  // The announcer: one recorded file, loaded once, played through Web Audio so it
+  // comes out of the same speaker as the sound effects.
+  let announcer = null; // { buffer, index } once loaded
+  let announcerLoading = null;
+
+  function loadAnnouncer() {
+    if (announcer || announcerLoading) return announcerLoading;
+    ensureAudio();
+    if (!audioContext) return null;
+    announcerLoading = Promise.all([
+      fetch('voice/announcer.json').then(r => r.json()),
+      fetch('voice/announcer.mp3').then(r => r.arrayBuffer())
+        // Safari's old decodeAudioData only takes callbacks.
+        .then(data => new Promise((resolve, reject) => audioContext.decodeAudioData(data, resolve, reject)))
+    ]).then(([index, buffer]) => { announcer = { index, buffer }; }, () => { announcerLoading = null; });
+    return announcerLoading;
+  }
+
+  let activeClip = null;
+  function playClip(id, done) {
+    const entry = announcer && announcer.index[id];
+    if (!entry || !audioContext) { done(); return; }
+    try {
+      const source = audioContext.createBufferSource();
+      source.buffer = announcer.buffer;
+      source.connect(audioContext.destination);
+      source.onended = () => { if (activeClip === source) activeClip = null; done(); };
+      activeClip = source;
+      source.start(0, entry[0], entry[1] + 0.03);
+    } catch (e) {
+      done();
+    }
+  }
+
+  // Plays a line's parts in order: announcer clips, names in the phone's voice.
+  // Without the announcer file (offline, failed load) the phone reads the whole line.
+  function announce(step, opts, done) {
+    if (!announcer) { speak(step.speech, opts, done); return; }
+    let i = 0;
+    let stopped = false;
+    const next = () => {
+      if (stopped) return;
+      const part = step.voice[i++];
+      if (!part) { done(); return; }
+      if (part.clip) playClip(part.clip, next);
+      else speak(part.say, opts, next);
+    };
+    currentAnnouncement = () => { stopped = true; };
+    next();
+  }
+  let currentAnnouncement = null;
+
+  // Nicest installed voice for names: Apple's enhanced/premium voices, Google's and
+  // Microsoft's natural ones, else the default English voice.
+  let bestVoice;
+  function pickVoice() {
+    if (bestVoice !== undefined || !window.speechSynthesis) return bestVoice;
+    const lang = (navigator.language || 'en-US').toLowerCase();
+    const voices = window.speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
+    if (!voices.length) return null; // not loaded yet; try again next time
+    const score = v => {
+      const id = `${v.name} ${v.voiceURI}`.toLowerCase();
+      let s = 0;
+      if (/premium/.test(id)) s += 40;
+      if (/enhanced/.test(id)) s += 30;
+      if (/natural|neural|online/.test(id)) s += 25;
+      if (/google/.test(id)) s += 20;
+      if (/samantha|ava|zoe|evan|nathan|allison|susan|tom/.test(id)) s += 5;
+      if (/compact|eloquence|novelty|bad news|bells|boing|bubbles|cellos|zarvox|trinoids|whisper|wobble|albert|jester|organ|superstar|fred|junior|ralph|kathy|grandpa|grandma|rocko|shelley|sandy|flo|reed|eddy/.test(id)) s -= 50;
+      if (v.lang.toLowerCase() === lang) s += 3;
+      if (v.default) s += 1;
+      return s;
+    };
+    bestVoice = voices.sort((a, b) => score(b) - score(a))[0];
+    return bestVoice;
   }
 
   // Reads a line aloud. Calls done once, when speech ends or after a timeout:
@@ -459,8 +586,10 @@
     if (!synth || typeof SpeechSynthesisUtterance === 'undefined') { finish(); return; }
     try {
       const u = new SpeechSynthesisUtterance(text);
-      u.rate = excited ? 1.0 : 0.95;
-      u.pitch = excited ? 1.25 : 1.05;
+      const voice = pickVoice();
+      if (voice) { u.voice = voice; u.lang = voice.lang; }
+      u.rate = excited ? 1.05 : 1.0;
+      u.pitch = excited ? 1.15 : 1.0;
       u.onend = finish;
       u.onerror = finish;
       currentUtterance = u; // Safari drops onend if the utterance is garbage collected
@@ -472,6 +601,8 @@
   }
 
   function stopSpeaking() {
+    if (currentAnnouncement) { currentAnnouncement(); currentAnnouncement = null; }
+    if (activeClip) { try { activeClip.stop(); } catch (e) { /* already stopped */ } activeClip = null; }
     try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* not supported */ }
     currentUtterance = null;
   }
@@ -508,8 +639,9 @@
         ? `rgba(255,255,255,${opacity})`
         : `rgba(0,0,0,${opacity})`;
       return `<div class="celebration-standing-row pending" data-id="${escapeHtml(p.id)}"
-        style="--final-bg:${finalBg};--player-bg:${p.color};--player-fg:${getTextColor(p.color)}">
+        style="--final-bg:${finalBg};--row-bg:rgba(255,255,255,0.08);--player-bg:${p.color};--player-fg:${getTextColor(p.color)}">
         <span class="standing-rank">${placeOf[p.id]}.</span>
+        <span class="standing-dot" aria-hidden="true"></span>
         <span class="standing-name">${escapeHtml(nameOf(p))}</span>
         <span class="standing-hidden" aria-hidden="true">?</span>
         <span class="standing-score">${p.score}</span>
@@ -517,6 +649,7 @@
     }).join('');
 
     overlay.innerHTML = `
+      <div class="celebration-flood" style="background:${winnerColor}"></div>
       <canvas class="celebration-confetti" id="confetti-canvas"></canvas>
       <div class="celebration-content">
         <div class="reveal-mic" aria-hidden="true">🎤</div>
@@ -547,13 +680,14 @@
       const t = setTimeout(() => { timers.delete(t); if (!cancelled) fn(); }, ms);
       timers.add(t);
     };
-    // Speak a line, taking at least minMs, then continue.
-    const say = (text, minMs, next, opts) => {
+    // Announce a step, taking at least minMs, then continue.
+    const say = (step, minMs, next, opts) => {
       const started = Date.now();
       const after = () => wait(Math.max(0, minMs - (Date.now() - started)), next);
-      if (sound) speak(text, opts, () => { if (!cancelled) after(); });
+      if (sound) announce(step, opts, () => { if (!cancelled) after(); });
       else after();
     };
+    const introStep = { speech: REVEAL_INTRO, voice: [{ clip: 'intro' }] };
     const stopCountdown = () => {
       cancelled = true;
       timers.forEach(clearTimeout);
@@ -570,17 +704,26 @@
     function finish(winnerStep) {
       if (finished) return;
       finished = true;
+      // The winner's color floods out from the mic, where the trophy appears.
+      const flood = overlay.querySelector('.celebration-flood');
+      if (mic) {
+        const r = mic.getBoundingClientRect();
+        flood.style.setProperty('--flood-x', `${r.left + r.width / 2}px`);
+        flood.style.setProperty('--flood-y', `${r.top + r.height / 2}px`);
+      }
       overlay.classList.remove('revealing', 'drumrolling');
       overlay.classList.add('finished');
-      overlay.style.background = winnerColor;
       overlay.style.color = winnerTextColor;
+      overlay.querySelectorAll('.celebration-standing-row').forEach(row => {
+        row.style.setProperty('--row-bg', row.style.getPropertyValue('--final-bg'));
+      });
       overlay.querySelectorAll('.celebration-standing-row').forEach(row => row.classList.remove('pending'));
       if (!prefersReducedMotion()) startConfetti(document.getElementById('confetti-canvas'));
       playWinnerFanfare();
       haptic('success');
       if (winnerStep && sound) {
         cancelled = false;
-        wait(1100, () => speak(winnerStep.speech, { excited: true }));
+        wait(1100, () => announce(winnerStep, { excited: true }, () => {}));
       }
     }
 
@@ -595,7 +738,7 @@
         setCaption(step.caption);
         playRevealSound();
         haptic('medium');
-        wait(350, () => say(step.speech, 1600, () => {
+        wait(350, () => say(step, 1600, () => {
           if (step.isLast && sound) {
             playSadTrombone();
             wait(2100, () => wait(500, () => runStep(i + 1)));
@@ -607,7 +750,7 @@
         setCaption(step.caption);
         mic.textContent = '🥁';
         overlay.classList.add('drumrolling');
-        say(step.speech, 1000, () => {
+        say(step, 1000, () => {
           if (sound) playDrumroll();
           wait(sound ? DRUMROLL_MS : 1200, () => runStep(i + 1));
         });
@@ -617,9 +760,27 @@
       }
     }
 
-    // Speaking inside the click unlocks speech on iOS Safari for the later lines.
+    // Speaking inside the click unlocks speech on iOS Safari for the later lines
+    // (names). A silent utterance does it without talking over the announcer.
     stopSpeaking();
-    say(REVEAL_INTRO, 1500, () => runStep(0));
+    if (sound && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
+      try {
+        const unlock = new SpeechSynthesisUtterance(' ');
+        unlock.volume = 0;
+        window.speechSynthesis.speak(unlock);
+      } catch (e) { /* not supported */ }
+    }
+    const begin = () => { if (!cancelled) say(introStep, 1500, () => runStep(0)); };
+    const loading = sound ? loadAnnouncer() : null;
+    // Wait briefly for the announcer file if it's still loading; otherwise go on without it.
+    if (loading && !announcer) {
+      let started = false;
+      const go = () => { if (!started) { started = true; begin(); } };
+      loading.then(go);
+      wait(1500, go);
+    } else {
+      begin();
+    }
 
     const close = () => { stopCountdown(); overlay.remove(); };
 

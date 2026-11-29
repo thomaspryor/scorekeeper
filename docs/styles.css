@@ -1252,9 +1252,11 @@ html, body {
   right: 0;
   bottom: 0;
   pointer-events: none;
+  z-index: 2;
 }
 
 .celebration-content {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1325,8 +1327,8 @@ html, body {
   border-radius: 8px;
   font-weight: 600;
   font-size: 0.9rem;
-  background: var(--final-bg);
-  transition: background 0.4s, color 0.4s;
+  background: var(--row-bg, var(--final-bg));
+  transition: background 0.6s, color 0.6s;
 }
 
 .celebration-standing-row .standing-rank {
@@ -1393,10 +1395,24 @@ html, body {
   -webkit-backdrop-filter: blur(10px);
 }
 
-/* Countdown from last place (.revealing), then the winner (.finished) */
-.celebration-overlay.revealing {
-  background: #000;
+/* Countdown from last place (.revealing), then the winner (.finished).
+   One layout for both: the header slot holds the mic and caption, then the
+   trophy and winner; rows look the same; the winner's color floods in. */
+.celebration-overlay {
+  background: #111;
   color: #fff;
+}
+
+.celebration-flood {
+  position: absolute;
+  inset: 0;
+  clip-path: circle(0 at var(--flood-x, 50%) var(--flood-y, 50%));
+  transition: clip-path 0.8s cubic-bezier(0.5, 0, 0.2, 1);
+  pointer-events: none;
+}
+
+.finished .celebration-flood {
+  clip-path: circle(150vmax at var(--flood-x, 50%) var(--flood-y, 50%));
 }
 
 .reveal-mic,
@@ -1418,6 +1434,7 @@ html, body {
   display: none;
 }
 
+/* Same size and spot as the trophy */
 .reveal-mic {
   font-size: 4rem;
   line-height: 1;
@@ -1432,11 +1449,14 @@ html, body {
   to { transform: scale(1.15) rotate(6deg); }
 }
 
+/* Sits where the winner's name and score will be, in the same type */
 .reveal-caption {
-  font-size: 1.6rem;
+  font-size: 1.5rem;
   font-weight: 800;
-  line-height: 1.2;
-  min-height: 3.6em;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  min-height: calc(2.2rem * 1.1 + 1rem * 1.6 + 3rem * 1.2 + 24px);
   align-items: center;
   justify-content: center;
 }
@@ -1449,17 +1469,23 @@ html, body {
   animation: winnerReveal 0.35s ease-out both;
 }
 
-.revealing .celebration-standing-row {
-  font-size: 1.05rem;
-  padding: 10px 14px;
-}
-
-.revealing .celebration-standing-row.pending {
-  background: rgba(255, 255, 255, 0.08);
+.standing-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  margin-right: 10px;
+  background: var(--player-bg);
+  box-shadow: 0 0 0 2px rgba(127, 127, 127, 0.45);
 }
 
 .revealing .celebration-standing-row.pending .standing-name,
-.revealing .celebration-standing-row.pending .standing-score {
+.revealing .celebration-standing-row.pending .standing-score,
+.revealing .celebration-standing-row.pending .standing-dot {
+  visibility: hidden;
+}
+
+.revealing .celebration-standing-row.pending .standing-name {
   display: none;
 }
 
@@ -1470,36 +1496,42 @@ html, body {
   opacity: 0.4;
 }
 
+/* A revealed row flashes its player's color, then settles like the rest */
 .revealing .celebration-standing-row.revealed {
-  background: var(--player-bg);
-  color: var(--player-fg);
-  animation: rowReveal 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+  animation: rowReveal 1.4s ease-out both;
 }
 
 @keyframes rowReveal {
-  0% { transform: scale(0.85) rotateX(80deg); opacity: 0.3; }
-  100% { transform: scale(1) rotateX(0); opacity: 1; }
+  0% { transform: scale(0.85) rotateX(80deg); background: var(--player-bg); color: var(--player-fg); }
+  20% { transform: scale(1.04) rotateX(0); background: var(--player-bg); color: var(--player-fg); }
+  45% { transform: scale(1); background: var(--player-bg); color: var(--player-fg); }
+  100% { transform: scale(1); }
 }
 
 .revealing .btn-skip-reveal {
   display: block;
-  width: auto;
-  min-width: 140px;
-  padding: 0 24px;
   margin-top: 16px;
+  /* Hold the space of the three end buttons so nothing jumps at the reveal */
+  margin-bottom: calc(48px * 2 + 8px * 2);
   background: rgba(255, 255, 255, 0.15);
   color: inherit;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .drumrolling .reveal-mic,
-  .reveal-caption.pop,
-  .revealing .celebration-standing-row.revealed {
+  .reveal-caption.pop {
     animation: none;
+  }
+  .celebration-flood {
+    transition: none;
   }
 }
 
 @media (orientation: landscape) {
+  .revealing .btn-skip-reveal {
+    margin-bottom: 0;
+  }
+
   .celebration-content {
     gap: 8px;
   }

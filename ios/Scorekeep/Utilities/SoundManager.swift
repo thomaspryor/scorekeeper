@@ -61,6 +61,11 @@ final class SoundManager {
     private let sampleRate = 44100.0
     private var engine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
+    /// Separate node for the announcer, so a sound effect never cuts a word off.
+    private var voiceNode: AVAudioPlayerNode?
+    /// Announcer clips by id, cut from Resources/announcer.mp3. Nil until first used;
+    /// empty if the file couldn't be read.
+    private var announcerClips: [String: AVAudioPCMBuffer]?
     private var format: AVAudioFormat?
     private var isSetUp = false
     private var consecutiveFailures = 0
@@ -119,6 +124,10 @@ final class SoundManager {
         let playerNode = AVAudioPlayerNode()
         engine.attach(playerNode)
         engine.connect(playerNode, to: engine.mainMixerNode, format: format)
+        let voiceNode = AVAudioPlayerNode()
+        engine.attach(voiceNode)
+        engine.connect(voiceNode, to: engine.mainMixerNode, format: format)
+        self.voiceNode = voiceNode
 
         self.engine = engine
         self.playerNode = playerNode
@@ -172,6 +181,67 @@ final class SoundManager {
             Self.render(Self.celebrationNotes, into: &buffer, sampleRate: sampleRate)
             Self.renderCrash(into: &buffer, sampleRate: sampleRate, volume: 0.18)
         }
+    }
+
+    // MARK: - Announcer clips
+
+    /// True when the recorded announcer can play (the file loaded and audio works).
+    var hasAnnouncer: Bool {
+        loadAnnouncer()
+        return !(announcerClips ?? [:]).isEmpty && consecutiveFailures < 2
+    }
+
+    /// Plays one announcer clip and returns when it has finished (or at once if it can't play).
+    func playClip(_ id: String) async {
+        loadAnnouncer()
+        guard consecutiveFailures < 2, let clip = announcerClips?[id] else { return }
+        ensureSetup()
+        guard let engine, let voiceNode else { return }
+        if !engine.isRunning {
+            startEngine()
+            guard engine.isRunning else { return }
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            // Called once the clip has been heard, or when stopVoice() stops the node.
+            voiceNode.scheduleBuffer(clip, completionCallbackType: .dataPlayedBack) { _ in
+                continuation.resume()
+            }
+            if !voiceNode.isPlaying { voiceNode.play() }
+        }
+    }
+
+    func stopVoice() {
+        voiceNode?.stop()
+    }
+
+    private func loadAnnouncer() {
+        guard announcerClips == nil else { return }
+        announcerClips = [:]
+        guard let audioURL = Bundle.main.url(forResource: "announcer", withExtension: "mp3"),
+              let indexURL = Bundle.main.url(forResource: "announcer", withExtension: "json"),
+              let indexData = try? Data(contentsOf: indexURL),
+              let index = try? JSONDecoder().decode([String: [Double]].self, from: indexData),
+              let file = try? AVAudioFile(forReading: audioURL),
+              let whole = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: whole)) != nil,
+              let source = whole.floatChannelData?[0],
+              let format = AVAudioFormat(standardFormatWithSampleRate: file.processingFormat.sampleRate, channels: 1)
+        else { return }
+        let rate = file.processingFormat.sampleRate
+        let total = Int(whole.frameLength)
+        var clips: [String: AVAudioPCMBuffer] = [:]
+        for (id, span) in index where span.count == 2 {
+            let start = max(0, Int(span[0] * rate))
+            let count = min(total - start, Int((span[1] + 0.03) * rate))
+            guard count > 0,
+                  let clip = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+                  let data = clip.floatChannelData?[0] else { continue }
+            clip.frameLength = AVAudioFrameCount(count)
+            data.update(from: source + start, count: count)
+            clips[id] = clip
+        }
+        // The engine runs at 44.1 kHz mono; a file in another format would need converting.
+        announcerClips = rate == sampleRate ? clips : [:]
     }
 
     private func play(_ key: String, _ notes: [Note]) {
@@ -301,6 +371,42 @@ final class Announcer: NSObject {
         synthesizer.delegate = self
     }
 
+    /// Plays a countdown line: recorded clips, with names in the phone's voice. Without
+    /// the recording, the phone's voice reads the whole line.
+    func announce(_ parts: [Reveal.VoicePart], fallback: String, excited: Bool = false) async {
+        guard SoundManager.shared.hasAnnouncer else {
+            await speak(fallback, excited: excited)
+            return
+        }
+        for part in parts {
+            if Task.isCancelled { return }
+            switch part {
+            case .clip(let id): await SoundManager.shared.playClip(id)
+            case .speech(let text): await speak(text, excited: excited)
+            }
+        }
+    }
+
+    /// Nicest installed English voice: premium, then enhanced, then the default.
+    /// Novelty voices (Bells, Zarvox...) and Personal Voice are never picked.
+    private lazy var voice: AVSpeechSynthesisVoice? = {
+        let language = AVSpeechSynthesisVoice.currentLanguageCode()
+        let candidates = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.hasPrefix("en")
+                && !$0.voiceTraits.contains(.isNoveltyVoice)
+                && !$0.voiceTraits.contains(.isPersonalVoice)
+        }
+        func rank(_ v: AVSpeechSynthesisVoice) -> Int {
+            let quality = switch v.quality {
+            case .premium: 300
+            case .enhanced: 200
+            default: 100
+            }
+            return quality + (v.language == language ? 10 : 0)
+        }
+        return candidates.max { rank($0) < rank($1) } ?? AVSpeechSynthesisVoice(language: language)
+    }()
+
     /// Returns when the line has been spoken, or after a timeout if the voice never
     /// reports back, so the countdown can't get stuck.
     func speak(_ text: String, excited: Bool = false) async {
@@ -309,8 +415,9 @@ final class Announcer: NSObject {
         try? AVAudioSession.sharedInstance().setActive(true)
 
         let utterance = AVSpeechUtterance(string: text)
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * (excited ? 1.0 : 0.95)
-        utterance.pitchMultiplier = excited ? 1.2 : 1.05
+        utterance.voice = voice
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * (excited ? 1.05 : 1.0)
+        utterance.pitchMultiplier = excited ? 1.1 : 1.0
         let id = ObjectIdentifier(utterance)
         current = id
 
@@ -332,6 +439,7 @@ final class Announcer: NSObject {
     }
 
     func stop() {
+        SoundManager.shared.stopVoice()
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         if let current { finished(current) }
     }

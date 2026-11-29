@@ -48,6 +48,8 @@ When wrapping up, name the best next task. Don't just say "done".
   `Scorekeep.xcodeproj`: edit the yml, regenerate, commit both.
   - `Logic/`: pure rules (sorting, winners, trash talk). Keep UI out of it.
   - `ViewModels/GameViewModel.swift`: state, undo, persistence, history.
+  - `Resources/announcer.*` (and `docs/voice/`): recorded end-of-game announcer
+    clips. How to re-record: `scripts/announcer/README.md`.
   - `Utilities/DemoData.swift`: `-demo <scenario>` launch argument for
     screenshots and UI tests. Never touches the user's saved game.
 - **Feature parity:** both apps should offer the same features. Gaps and the

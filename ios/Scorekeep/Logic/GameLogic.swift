@@ -69,14 +69,55 @@ enum Reveal {
         let place: Int
         /// Shown on screen.
         let caption: String
-        /// Read aloud: the caption with ALL-CAPS names in normal case so they aren't spelled out.
+        /// The caption as one string for the phone's voice, with ALL-CAPS names in normal
+        /// case so they aren't spelled out. Used if the announcer clips can't load.
         let speech: String
+        /// What the announcer plays: recorded clips, with names in the phone's voice.
+        let voice: [VoicePart]
         /// The bottom of three or more places: called "last place", with a sad trombone.
         let isLast: Bool
     }
 
+    /// One piece of a spoken line.
+    enum VoicePart: Equatable {
+        /// A recorded announcer clip (see scripts/announcer/README.md for the ids).
+        case clip(String)
+        /// Said by the phone's voice: player names, and anything with no clip.
+        case speech(String)
+    }
+
     /// Opening line before anyone is revealed.
     static let intro = "The results are in!"
+    static let introVoice: [VoicePart] = [.clip("intro")]
+
+    /// Places with recorded openers ("In twentieth place,").
+    static let recordedPlaces = 20
+
+    /// Clips that say a number: 0-100 have their own, bigger ones are built from parts
+    /// ("three hundred" + "sixty-two"). Past a million the phone's voice says it.
+    static func numberVoice(_ n: Int) -> [VoicePart] {
+        if n < 0 { return n == Int.min ? [.speech("\(n)")] : [.clip("minus")] + numberVoice(-n) }
+        if n <= 100 { return [.clip("n\(n)")] }
+        guard n < 1_000_000 else { return [.speech("\(n)")] }
+        var parts: [VoicePart] = []
+        let thousands = n / 1000, rest = n % 1000
+        if thousands > 0 { parts += numberVoice(thousands) + [.clip("thousand")] }
+        if rest / 100 > 0 { parts.append(.clip("h\(rest / 100)")) }
+        if rest % 100 > 0 { parts.append(.clip("n\(rest % 100)")) }
+        return parts
+    }
+
+    /// Clips for "with 5 points", "with a score of 5", and their "each" forms for ties.
+    static func scoreVoice(_ score: Int, alternate: Bool, each: Bool) -> [VoicePart] {
+        if alternate {
+            return [.clip("with-score-of")] + numberVoice(score) + (each ? [.clip("each")] : [])
+        }
+        let single = abs(score) == 1
+        let unit: [VoicePart] = each
+            ? (single ? [.clip("point"), .clip("each")] : [.clip("points-each")])
+            : [.clip(single ? "point" : "points")]
+        return [.clip("with")] + numberVoice(score) + unit
+    }
 
     static func steps(for standings: GameLogic.Standings, names: [String: String]) -> [Step] {
         // Group tied scores. ranked is best first.
@@ -104,12 +145,21 @@ enum Reveal {
                     ? "Tied for \(placeWord) place, \(score), are \(who)."
                     : "In \(placeWord) place, \(score), is \(who)."
             }
+            let opener: VoicePart = isLast
+                ? .clip(tied ? "tied-last" : "in-last")
+                : group.place <= recordedPlaces
+                    ? .clip(tied ? "tied-\(group.place)" : "in-\(group.place)")
+                    : .speech(tied ? "Tied for \(placeWord) place," : "In \(placeWord) place,")
+            let names = list(group.players.map { speakable(name($0)) })
             steps.append(Step(
                 kind: .place,
                 playerIds: group.players.map(\.id),
                 place: group.place,
                 caption: line(list(group.players.map(name))),
-                speech: line(list(group.players.map { speakable(name($0)) })),
+                speech: line(names),
+                voice: [opener]
+                    + scoreVoice(group.players[0].score, alternate: i % 2 == 1, each: tied)
+                    + [.clip(tied ? "are" : "is"), .speech(names)],
                 isLast: isLast
             ))
         }
@@ -117,7 +167,8 @@ enum Reveal {
         let winners = groups[0].players
         let ids = winners.map(\.id)
         let drumroll = winners.count > 1 ? "And the winners are…" : "And the winner is…"
-        steps.append(Step(kind: .drumroll, playerIds: ids, place: 1, caption: drumroll, speech: drumroll, isLast: false))
+        steps.append(Step(kind: .drumroll, playerIds: ids, place: 1, caption: drumroll, speech: drumroll,
+                          voice: [.clip(winners.count > 1 ? "winners-are" : "winner-is")], isLast: false))
 
         let points = pointsPhrase(standings.winningScore)
         let winnerLine: (String) -> String = { who in
@@ -129,6 +180,9 @@ enum Reveal {
             place: 1,
             caption: winnerLine(list(winners.map(name))),
             speech: winnerLine(list(winners.map { speakable(name($0)) })),
+            voice: [.speech(list(winners.map { speakable(name($0)) })), .clip(winners.count > 1 ? "tied-with" : "with-x")]
+                + numberVoice(standings.winningScore)
+                + [.clip(abs(standings.winningScore) == 1 ? "point-x" : "points-x")],
             isLast: false
         ))
         return steps

@@ -25,6 +25,10 @@ Countdown lines ("In last place, with 3 points, is Julia.") are built by
 `buildRevealSteps` in `docs/app.js` and `Reveal` in `ios/Scorekeep/Logic/GameLogic.swift`.
 Same wording, tie handling and "last place" rule (bottom of 3+ places) on both.
 Change both together; `GameLogicTests` and `web-smoke.mjs` pin the exact lines.
+The voice is a recorded announcer (one file per app, see `scripts/announcer/README.md`)
+for everything except names, which use the phone's best installed voice. Owner's
+call (Nov 2026): iPhone Safari only offers the robotic voice and routes it to a
+different speaker than Web Audio, so only names go through it.
 
 Trash talk lines live in both `docs/app.js` (TRASH_TALK) and
 `ios/Scorekeep/Logic/TrashTalk.swift`. Change both together.

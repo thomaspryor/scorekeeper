@@ -47,8 +47,15 @@ try {
     // Record what the end-of-game countdown says. The fake voice "talks" for 200ms.
     window.__spoken = [];
     window.speechSynthesis.speak = u => {
-      window.__spoken.push(u.text);
+      if (u.text.trim()) window.__spoken.push(u.text);
       setTimeout(() => u.onend && u.onend(), 200);
+    };
+    // Record announcer clips by where they start in the announcer file.
+    window.__clipStarts = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when, offset, duration) {
+      if (duration !== undefined) window.__clipStarts.push(offset);
+      return start.call(this, when, offset, duration);
     };
   });
   await page.goto(`${base}/index.html`);
@@ -91,11 +98,19 @@ try {
   check(winner === 'MAYA', `end game crowns the leader (${winner})`);
   check(await page.isHidden('.reveal-caption') && await page.isHidden('.btn-skip-reveal'),
     'the countdown caption and Skip go away once the winner is shown');
-  await page.waitForFunction(() => window.__spoken.length >= 4, null, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => window.__spoken.length >= 2, null, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(2500); // the winner line's clips after the name
   const spoken = await page.evaluate(() => window.__spoken);
-  check(JSON.stringify(spoken) === JSON.stringify([
-    'The results are in!', 'In second place, with 0 points, is Leo.', 'And the winner is…', 'Maya, with 1 point!',
-  ]), `the countdown is read aloud in order, names not spelled out (${JSON.stringify(spoken)})`);
+  check(JSON.stringify(spoken) === JSON.stringify(['Leo', 'Maya']),
+    `only names use the phone's voice, not spelled out (${JSON.stringify(spoken)})`);
+  const clips = await page.evaluate(async () => {
+    const index = await (await fetch('voice/announcer.json')).json();
+    const byStart = Object.fromEntries(Object.entries(index).map(([id, [start]]) => [start, id]));
+    return window.__clipStarts.map(o => byStart[o] || `?${o}`);
+  });
+  check(JSON.stringify(clips) === JSON.stringify([
+    'intro', 'in-2', 'with', 'n0', 'points', 'is', 'winner-is', 'with-x', 'n1', 'point-x',
+  ]), `the announcer plays its clips in order (${JSON.stringify(clips)})`);
   await page.click('.btn-undo-end');
 
   // Skip jumps straight to the winner.

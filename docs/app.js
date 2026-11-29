@@ -135,6 +135,8 @@
   }
 
   function initAudio() {
+    // Browsers load their voice list lazily; ask early so it's ready by End Game.
+    try { if (window.speechSynthesis) window.speechSynthesis.getVoices(); } catch (e) { /* not supported */ }
     // Unlock on every user gesture type
     const unlock = () => {
       ensureAudio();
@@ -143,11 +145,7 @@
         setTimeout(loadAnnouncer, 2000);
       }
     };
-    if (window.speechSynthesis) {
-      try {
-        window.speechSynthesis.addEventListener('voiceschanged', () => { bestVoice = undefined; });
-      } catch (e) { /* not supported */ }
-    }
+
     document.addEventListener('touchstart', unlock, true);
     document.addEventListener('touchend', unlock, true);
     document.addEventListener('mousedown', unlock, true);
@@ -551,29 +549,44 @@
   }
   let currentAnnouncement = null;
 
-  // Nicest installed voice for names: Apple's enhanced/premium voices, Google's and
-  // Microsoft's natural ones, else the default English voice.
-  let bestVoice;
-  function pickVoice() {
-    if (bestVoice !== undefined || !window.speechSynthesis) return bestVoice;
-    const lang = (navigator.language || 'en-US').toLowerCase();
-    const voices = window.speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
-    if (!voices.length) return null; // not loaded yet; try again next time
-    const score = v => {
-      const id = `${v.name} ${v.voiceURI}`.toLowerCase();
-      let s = 0;
-      if (/premium/.test(id)) s += 40;
-      if (/enhanced/.test(id)) s += 30;
-      if (/natural|neural|online/.test(id)) s += 25;
-      if (/google/.test(id)) s += 20;
-      if (/samantha|ava|zoe|evan|nathan|allison|susan|tom/.test(id)) s += 5;
-      if (/compact|eloquence|novelty|bad news|bells|boing|bubbles|cellos|zarvox|trinoids|whisper|wobble|albert|jester|organ|superstar|fred|junior|ralph|kathy|grandpa|grandma|rocko|shelley|sandy|flo|reed|eddy/.test(id)) s -= 50;
-      if (v.lang.toLowerCase() === lang) s += 3;
-      if (v.default) s += 1;
-      return s;
+  // Voice for names. Only a clearly high-quality voice replaces the browser's
+  // default: Apple's Enhanced/Premium voices, Google's voices, Microsoft's
+  // Natural/Online ones. Everything else (including iOS's joke voices like
+  // Grandpa, Bahh or Zarvox) means the default voice. Mirrors VoicePick in
+  // ios/Scorekeep/Logic/GameLogic.swift.
+  function chooseVoice(voices, lang) {
+    const id = v => `${v.name} ${v.voiceURI}`.toLowerCase();
+    const tier = v => {
+      if (!v.lang || !/^en/i.test(v.lang)) return 0;
+      const s = id(v);
+      if (/eloquence|novelty|speech\.synthesis\.voice/.test(s)) return 0;
+      if (/premium/.test(s)) return 3;
+      if (/enhanced/.test(s)) return 2;
+      if (/^google /.test(v.name.toLowerCase()) || /microsoft .*(natural|online)/.test(s)) return 1;
+      return 0;
     };
-    bestVoice = voices.sort((a, b) => score(b) - score(a))[0];
-    return bestVoice;
+    const wanted = (lang || 'en-US').toLowerCase();
+    let best = null;
+    let bestScore = 0;
+    voices.forEach(v => {
+      const t = tier(v);
+      if (!t) return;
+      const score = t * 10 + (v.lang.toLowerCase().replace('_', '-') === wanted ? 1 : 0);
+      if (score > bestScore) { best = v; bestScore = score; }
+    });
+    return best;
+  }
+
+  // Chosen once per countdown (see endGame) so the voice never changes mid-game.
+  let countdownVoice = null;
+  function pickCountdownVoice() {
+    try {
+      countdownVoice = window.speechSynthesis
+        ? chooseVoice(window.speechSynthesis.getVoices(), navigator.language)
+        : null;
+    } catch (e) {
+      countdownVoice = null;
+    }
   }
 
   // Reads a line aloud. Calls done once, when speech ends or after a timeout:
@@ -586,8 +599,7 @@
     if (!synth || typeof SpeechSynthesisUtterance === 'undefined') { finish(); return; }
     try {
       const u = new SpeechSynthesisUtterance(text);
-      const voice = pickVoice();
-      if (voice) { u.voice = voice; u.lang = voice.lang; }
+      if (countdownVoice) { u.voice = countdownVoice; u.lang = countdownVoice.lang; }
       u.rate = excited ? 1.05 : 1.0;
       u.pitch = excited ? 1.15 : 1.0;
       u.onend = finish;
@@ -760,6 +772,7 @@
       }
     }
 
+    pickCountdownVoice();
     // Speaking inside the click unlocks speech on iOS Safari for the later lines
     // (names). A silent utterance does it without talking over the announcer.
     stopSpeaking();

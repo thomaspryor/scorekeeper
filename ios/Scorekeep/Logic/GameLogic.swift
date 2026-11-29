@@ -231,3 +231,35 @@ enum Reveal {
         }.joined(separator: " ")
     }
 }
+
+/// Which installed voice reads player names. Only a clearly high-quality voice
+/// (Apple's Premium or Enhanced) replaces the system default; everything else, iOS's
+/// joke voices (Grandpa, Bahh, Zarvox...) included, means the default voice. The web
+/// app's chooseVoice in docs/app.js follows the same rule.
+enum VoicePick {
+    struct Voice: Equatable {
+        enum Quality: Int { case standard, enhanced, premium }
+        let identifier: String
+        let language: String
+        let quality: Quality
+        let isNovelty: Bool
+    }
+
+    /// The identifier to use, or nil for the system default voice.
+    static func choose(_ voices: [Voice], language: String) -> String? {
+        let wanted = language.replacingOccurrences(of: "_", with: "-").lowercased()
+        return voices
+            .filter { voice in
+                voice.language.lowercased().hasPrefix("en")
+                    && voice.quality != .standard
+                    && !voice.isNovelty
+                    && !voice.identifier.lowercased().contains("eloquence")
+            }
+            .max { score($0, wanted) < score($1, wanted) }?
+            .identifier
+    }
+
+    private static func score(_ voice: Voice, _ language: String) -> Int {
+        voice.quality.rawValue * 10 + (voice.language.lowercased() == language ? 1 : 0)
+    }
+}

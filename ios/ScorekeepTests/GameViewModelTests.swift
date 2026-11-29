@@ -226,6 +226,14 @@ final class GameViewModelTests: XCTestCase {
         vm.endGame()
         let c = try XCTUnwrap(vm.celebration)
         XCTAssertEqual(c.standings.winners.map { c.names[$0.id] }, ["B"])
+        // Countdown: last place first, the winner last.
+        XCTAssertEqual(c.steps.map(\.caption), [
+            "In last place, with 1 point, is C.",
+            "In second place, with a score of 5, is A.",
+            "And the winner is…",
+            "B, with 9 points!",
+        ])
+        XCTAssertTrue(c.reveal)
     }
 
     func testEndGamePicksTheLowestScoreWhenSortedLowToHigh() throws {
@@ -396,6 +404,8 @@ final class GameViewModelTests: XCTestCase {
             XCTAssertEqual(vm.players.count, DemoScenario.samplePlayers.count)
             XCTAssertEqual(vm.loadHistory().count, DemoScenario.sampleHistory.count)
             XCTAssertEqual(vm.celebration != nil, scenario == .celebration)
+            // Screenshots need the finished screen, not the countdown.
+            XCTAssertEqual(vm.celebration?.reveal, scenario == .celebration ? false : nil)
             vm.offerHintsIfNeeded()
             XCTAssertFalse(vm.showHints, "tips would cover the \(scenario) screenshot")
         }

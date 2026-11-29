@@ -152,6 +152,72 @@ final class GameLogicTests: XCTestCase {
         XCTAssertLessThan(repeats, 5)
     }
 
+    // MARK: - End-of-game reveal
+
+    private func revealSteps(_ scores: [(String, Int)], lowestWins: Bool = false) throws -> [Reveal.Step] {
+        let players = scores.map { Player(name: $0.0, score: $0.1, color: "#FF4136") }
+        let standings = try XCTUnwrap(GameLogic.standings(players, lowestWins: lowestWins, originalOrder: players.map(\.id)))
+        let names = Dictionary(players.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return Reveal.steps(for: standings, names: names)
+    }
+
+    func testRevealCountsDownFromLastPlace() throws {
+        let steps = try revealSteps([("Tom", 12), ("JULIA", 3), ("Sam", 40), ("Priya", 20)])
+        XCTAssertEqual(steps.map(\.caption), [
+            "In last place, with 3 points, is JULIA.",
+            "In third place, with a score of 12, is Tom.",
+            "In second place, with 20 points, is Priya.",
+            "And the winner is…",
+            "Sam, with 40 points!",
+        ])
+        XCTAssertEqual(steps.map(\.kind), [.place, .place, .place, .drumroll, .winner])
+        XCTAssertEqual(steps.map(\.isLast), [true, false, false, false, false])
+        // Spoken names aren't spelled out letter by letter.
+        XCTAssertEqual(steps[0].speech, "In last place, with 3 points, is Julia.")
+    }
+
+    func testRevealWithTwoPlayersSaysSecondPlace() throws {
+        let steps = try revealSteps([("A", 1), ("B", 9)])
+        XCTAssertEqual(steps.map(\.caption), ["In second place, with 1 point, is A.", "And the winner is…", "B, with 9 points!"])
+        XCTAssertFalse(steps[0].isLast)
+    }
+
+    func testRevealGroupsTies() throws {
+        let steps = try revealSteps([("A", 10), ("B", 5), ("C", 5), ("D", 10), ("E", 1)])
+        XCTAssertEqual(steps.map(\.caption), [
+            "In last place, with 1 point, is E.",
+            "Tied for third place, with a score of 5 each, are B and C.",
+            "And the winners are…",
+            "A and D, tied with 10 points!",
+        ])
+        XCTAssertEqual(steps.map(\.place), [5, 3, 1, 1])
+    }
+
+    func testRevealEveryoneTied() throws {
+        let steps = try revealSteps([("A", 4), ("B", 4), ("C", 4)])
+        XCTAssertEqual(steps.map(\.caption), ["And the winners are…", "A, B and C, tied with 4 points!"])
+    }
+
+    func testRevealLowestScoreWins() throws {
+        let steps = try revealSteps([("A", 70), ("B", 26), ("C", 31)], lowestWins: true)
+        XCTAssertEqual(steps.first?.caption, "In last place, with 70 points, is A.")
+        XCTAssertEqual(steps.last?.caption, "B, with 26 points!")
+    }
+
+    func testRevealWordHelpers() {
+        XCTAssertEqual(Reveal.ordinal(12), "twelfth")
+        XCTAssertEqual(Reveal.ordinal(13), "13th")
+        XCTAssertEqual(Reveal.ordinal(21), "21st")
+        XCTAssertEqual(Reveal.ordinal(22), "22nd")
+        XCTAssertEqual(Reveal.ordinal(111), "111th")
+        XCTAssertEqual(Reveal.pointsPhrase(-1), "-1 point")
+        XCTAssertEqual(Reveal.speakable("MAYA"), "Maya")
+        XCTAssertEqual(Reveal.speakable("TJ"), "TJ")
+        XCTAssertEqual(Reveal.speakable("MARY JO"), "Mary JO")
+        XCTAssertEqual(Reveal.speakable("Player 2"), "Player 2")
+        XCTAssertEqual(Reveal.speakable("D'ARCY"), "D'arcy")
+    }
+
     // MARK: - Persistence model
 
     func testPlayerDecodesWithMissingFields() throws {

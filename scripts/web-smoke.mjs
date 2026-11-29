@@ -44,6 +44,12 @@ try {
     window.__tones = 0;
     const create = AudioContext.prototype.createOscillator;
     AudioContext.prototype.createOscillator = function () { window.__tones++; return create.call(this); };
+    // Record what the end-of-game countdown says. The fake voice "talks" for 200ms.
+    window.__spoken = [];
+    window.speechSynthesis.speak = u => {
+      window.__spoken.push(u.text);
+      setTimeout(() => u.onend && u.onend(), 200);
+    };
   });
   await page.goto(`${base}/index.html`);
 
@@ -73,9 +79,30 @@ try {
 
   await plus.click();
   await page.click('#btn-end-game');
-  await page.waitForSelector('.celebration-overlay');
+  // The end screen counts down from last place, reading each place aloud.
+  await page.waitForSelector('.celebration-overlay.revealing');
+  check(await page.isHidden('.celebration-winner-name'), 'the winner stays hidden during the countdown');
+  await page.waitForFunction(() => document.querySelector('.reveal-caption')?.textContent.startsWith('In second place'));
+  const caption = await page.textContent('.reveal-caption');
+  check(caption === 'In second place, with 0 points, is LEO.', `second place is announced first (${caption})`);
+  check(await page.locator('.celebration-standing-row.revealed').count() === 1, 'only second place is revealed so far');
+  await page.waitForSelector('.celebration-overlay.finished', { timeout: 15000 });
   const winner = await page.textContent('.celebration-winner-name');
   check(winner === 'MAYA', `end game crowns the leader (${winner})`);
+  check(await page.isHidden('.reveal-caption') && await page.isHidden('.btn-skip-reveal'),
+    'the countdown caption and Skip go away once the winner is shown');
+  await page.waitForFunction(() => window.__spoken.length >= 4, null, { timeout: 5000 }).catch(() => {});
+  const spoken = await page.evaluate(() => window.__spoken);
+  check(JSON.stringify(spoken) === JSON.stringify([
+    'The results are in!', 'In second place, with 0 points, is Leo.', 'And the winner is…', 'Maya, with 1 point!',
+  ]), `the countdown is read aloud in order, names not spelled out (${JSON.stringify(spoken)})`);
+  await page.click('.btn-undo-end');
+
+  // Skip jumps straight to the winner.
+  await page.click('#btn-end-game');
+  await page.click('.btn-skip-reveal');
+  check(await page.isVisible('.celebration-winner-name'), 'skip shows the winner at once');
+  check(await page.locator('.celebration-standing-row.pending').count() === 0, 'skip reveals every place');
   await page.click('.btn-undo-end');
 
   // An "Undo" toast must close once another step is recorded, or its button

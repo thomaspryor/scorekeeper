@@ -8,6 +8,7 @@
 | Undo button + shake to undo, bursts are one step | yes | yes (1.0) |
 | Sort cycle: high-low, low-high, original | yes | yes (1.0) |
 | End game: winner, standings, confetti, fanfare, rematch | yes | yes (1.0) |
+| End game countdown: last place up, read aloud, drumroll, Skip | yes | yes (next) |
 | Lowest score wins when sorted low-high | yes | yes (1.0) |
 | Trash talk bar | yes | yes (1.0) |
 | Save / load / delete past games | yes | yes |
@@ -19,6 +20,11 @@
 Gesture tips: same five tips and trigger (second player added, once) in
 `docs/app.js` (showGestureHints) and `ContentView.swift` (GestureHintsView).
 Change both together.
+
+Countdown lines ("In last place, with 3 points, is Julia.") are built by
+`buildRevealSteps` in `docs/app.js` and `Reveal` in `ios/Scorekeep/Logic/GameLogic.swift`.
+Same wording, tie handling and "last place" rule (bottom of 3+ places) on both.
+Change both together; `GameLogicTests` and `web-smoke.mjs` pin the exact lines.
 
 Trash talk lines live in both `docs/app.js` (TRASH_TALK) and
 `ios/Scorekeep/Logic/TrashTalk.swift`. Change both together.

@@ -11,7 +11,7 @@ SCORING
 GAME TOOLS
 - Sort players by score, highest or lowest first
 - Lowest-score-wins games (golf, hearts) are supported: sort low to high before ending
-- End the game to crown the winner with confetti and final standings
+- End the game for a countdown from last place to first, read aloud with a drumroll, then confetti for the winner
 - Rematch keeps the same players and starts the scores over
 - Lighthearted trash talk reacts to the standings as you play
 

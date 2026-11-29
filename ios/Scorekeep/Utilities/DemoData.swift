@@ -74,7 +74,9 @@ enum DemoScenario: String {
         let viewModel = GameViewModel(store: store, effects: false)
         viewModel.trashTalk = "Somebody stop MAYA"
         if self == .celebration {
+            // Screenshots show the finished screen, not the countdown.
             viewModel.endGame()
+            viewModel.celebration?.reveal = false
         }
         return viewModel
     }

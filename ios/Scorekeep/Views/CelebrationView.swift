@@ -71,9 +71,12 @@ struct CelebrationView: View {
                             .opacity(finished ? 1 : 0)
                             .scaleEffect(finished || reduceMotion ? 1 : 0.6)
                             .accessibilityHidden(!finished)
-                        countdownHeader
-                            .opacity(finished ? 0 : 1)
-                            .accessibilityHidden(finished)
+                        // Removed (not hidden) once finished: the drum's endless shake
+                        // must stop, or the app never goes idle (the UI test waits on that).
+                        if !finished {
+                            countdownHeader
+                                .transition(.opacity)
+                        }
                     }
 
                     VStack(spacing: 6) {

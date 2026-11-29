@@ -43,8 +43,13 @@ final class ScorekeepUITests: XCTestCase {
         for _ in 0..<4 { addToLeo.tap() }
         XCTAssertTrue(app.staticTexts["LEO score 4"].waitForExistence(timeout: 2))
 
+        // The end screen counts down from last place before crowning the winner.
         app.buttons["End game and show winner"].tap()
-        XCTAssertTrue(app.staticTexts["Wins!"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Skip"].waitForExistence(timeout: 5))
+        let secondPlace = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'In second place'")).firstMatch
+        XCTAssertTrue(secondPlace.waitForExistence(timeout: 10), "the countdown announces second place")
+        XCTAssertTrue(app.staticTexts["Wins!"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Skip"].exists, "Skip goes away once the winner is shown")
         XCTAssertTrue(app.staticTexts["LEO"].exists)
         app.buttons["Back"].tap()
         XCTAssertTrue(app.staticTexts["LEO score 4"].waitForExistence(timeout: 5))

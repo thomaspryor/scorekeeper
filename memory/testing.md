@@ -74,5 +74,13 @@ committed project byte for byte. It needs `USER` set (`USER=ci xcodegen generate
   platforms. Covered by `GameViewModelTests` and the web smoke test.
 - **Shake runs behind sheets:** shake-to-undo must ignore shakes while a sheet,
   dialog or the celebration is open.
+- **Speech never reporting back:** browsers without voices may never fire
+  `onend`, and AVSpeechSynthesizer can drop its delegate call. Both countdowns
+  advance on a timeout too, so the end screen can't get stuck. Speech is off
+  when the Sound button is off; on iOS VoiceOver reads the lines instead.
+- **Endless animations block UI tests:** XCUITest waits for the app to go idle
+  before each step. A `repeatForever` animation left in the view tree (even at
+  opacity 0) keeps it busy, so the test stalls ~45 s and misses timed UI. Remove
+  such views with `if`, don't hide them. (The countdown's drum, Nov 2026.)
 - **`Dictionary(uniqueKeysWithValues:)` traps on duplicate keys.** Use
   `uniquingKeysWith:` for anything built from saved data, and dedupe ids on load.

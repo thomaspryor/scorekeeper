@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// Full-screen winner announcement with final standings and confetti.
+/// End of game: counts down from last place to the winner, with an announcer reading each
+/// place, then the winner's color floods the screen with confetti. Both phases share one
+/// layout (header slot, rows, buttons) so the reveal reads as one screen changing.
 struct CelebrationView: View {
     let celebration: Celebration
     let onBack: () -> Void
@@ -8,10 +10,30 @@ struct CelebrationView: View {
     let onNewGame: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+    /// Players whose place has been announced.
+    @State private var revealed: Set<String> = []
+    /// Rows briefly lit in their player's color as they're revealed.
+    @State private var flashing: Set<String> = []
+    @State private var caption = Reveal.intro
+    @State private var drumrolling = false
+    @State private var finished: Bool
+    @State private var revealTask: Task<Void, Never>?
+
+    init(celebration: Celebration, onBack: @escaping () -> Void, onRematch: @escaping () -> Void, onNewGame: @escaping () -> Void) {
+        self.celebration = celebration
+        self.onBack = onBack
+        self.onRematch = onRematch
+        self.onNewGame = onNewGame
+        _finished = State(initialValue: !celebration.reveal)
+    }
+
+    private static let countdownBackground = ColorPalette.color(from: "#111111")
 
     private var standings: GameLogic.Standings { celebration.standings }
     private var winnerColor: String { standings.winners[0].color }
-    private var textColor: Color { ColorPalette.textColor(for: winnerColor) }
+    private var textColor: Color { finished ? ColorPalette.textColor(for: winnerColor) : .white }
 
     private var winnerName: String {
         standings.winners.map { name(for: $0) }.joined(separator: " & ")
@@ -21,12 +43,19 @@ struct CelebrationView: View {
         celebration.names[player.id] ?? "Player"
     }
 
+    /// Finishing place per player; tied players share one.
+    private var places: [String: Int] {
+        var places: [String: Int] = [:]
+        for step in celebration.steps { for id in step.playerIds { places[id] = step.place } }
+        return places
+    }
+
     var body: some View {
         ZStack {
-            ColorPalette.color(from: winnerColor)
-                .ignoresSafeArea()
+            Self.countdownBackground.ignoresSafeArea()
+            flood.ignoresSafeArea()
 
-            if !reduceMotion {
+            if finished && !reduceMotion {
                 // Screenshot demo: keep it falling so a slow simulator still
                 // captures confetti mid-air (screenshots.sh checks it moves).
                 ConfettiView(loops: DemoScenario.current == .celebration)
@@ -36,54 +65,42 @@ struct CelebrationView: View {
 
             ScrollView {
                 VStack(spacing: 8) {
-                    Text("🏆")
-                        .font(.system(size: 80))
-                        .padding(.top, 40)
-                        .accessibilityHidden(true)
-
-                    Text(winnerName)
-                        .font(.system(size: 34, weight: .heavy))
-                        .textCase(.uppercase)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .minimumScaleFactor(0.5)
-
-                    Text(standings.winners.count > 1 ? "Tied!" : "Wins!")
-                        .font(.system(size: 22, weight: .bold))
-                        .opacity(0.8)
-
-                    Text("\(standings.winningScore)")
-                        .font(.system(size: 56, weight: .heavy, design: .rounded))
-                        .monospacedDigit()
-                        .accessibilityLabel("with \(standings.winningScore) points")
+                    // Both headers take the same space, so nothing below moves at the reveal.
+                    ZStack(alignment: .top) {
+                        winnerHeader
+                            .opacity(finished ? 1 : 0)
+                            .scaleEffect(finished || reduceMotion ? 1 : 0.6)
+                            .accessibilityHidden(!finished)
+                        // Removed (not hidden) once finished: the drum's endless shake
+                        // must stop, or the app never goes idle (the UI test waits on that).
+                        if !finished {
+                            countdownHeader
+                                .transition(.opacity)
+                        }
+                    }
 
                     VStack(spacing: 6) {
-                        ForEach(Array(standings.ranked.enumerated()), id: \.element.id) { rank, player in
-                            HStack {
-                                Text("\(rank + 1).")
-                                    .frame(width: 28, alignment: .leading)
-                                    .opacity(0.7)
-                                Text(name(for: player))
-                                    .textCase(.uppercase)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("\(player.score)")
-                                    .monospacedDigit()
-                            }
-                            .font(.system(size: 18, weight: .bold))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(textColor.opacity(rank == 0 ? 0.15 : 0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .accessibilityElement(children: .combine)
+                        let places = places
+                        ForEach(standings.ranked) { player in
+                            row(for: player, place: places[player.id] ?? 1)
                         }
                     }
                     .padding(.top, 16)
 
-                    HStack(spacing: 10) {
-                        celebrationButton("Back", action: onBack)
-                        celebrationButton("Rematch", action: onRematch)
-                        celebrationButton("New Game", action: onNewGame)
+                    ZStack {
+                        HStack(spacing: 10) {
+                            celebrationButton("Back", action: onBack)
+                            celebrationButton("Rematch", action: onRematch)
+                            celebrationButton("New Game", action: onNewGame)
+                        }
+                        .opacity(finished ? 1 : 0)
+                        .allowsHitTesting(finished)
+                        .accessibilityHidden(!finished)
+
+                        if !finished {
+                            celebrationButton("Skip", action: skip)
+                                .accessibilityHint("Shows the winner now")
+                        }
                     }
                     .padding(.top, 24)
                     .padding(.bottom, 32)
@@ -94,6 +111,199 @@ struct CelebrationView: View {
             }
         }
         .foregroundStyle(textColor)
+        .onAppear {
+            guard !finished, revealTask == nil else { return }
+            revealTask = Task { await runCountdown() }
+        }
+        .onDisappear {
+            revealTask?.cancel()
+            Announcer.shared.stop()
+        }
+    }
+
+    /// The winner's color, growing from the drum (where the trophy appears) to fill the screen.
+    private var flood: some View {
+        GeometryReader { geo in
+            let diameter = 2.5 * max(geo.size.width, geo.size.height)
+            Circle()
+                .fill(ColorPalette.color(from: winnerColor))
+                .frame(width: diameter, height: diameter)
+                .scaleEffect(finished ? 1 : 0.001)
+                .position(x: geo.size.width / 2, y: geo.size.height * 0.2)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: - Headers
+
+    private var winnerHeader: some View {
+        VStack(spacing: 8) {
+            Text("🏆")
+                .font(.system(size: 80))
+                .padding(.top, 40)
+                .accessibilityHidden(true)
+
+            Text(winnerName)
+                .font(.system(size: 34, weight: .heavy))
+                .textCase(.uppercase)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .minimumScaleFactor(0.5)
+
+            Text(standings.winners.count > 1 ? "Tied!" : "Wins!")
+                .font(.system(size: 22, weight: .bold))
+                .opacity(0.8)
+
+            Text("\(standings.winningScore)")
+                .font(.system(size: 56, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .accessibilityLabel("with \(standings.winningScore) points")
+        }
+    }
+
+    /// Mic where the trophy will be, caption where the winner's name and score will be.
+    private var countdownHeader: some View {
+        VStack(spacing: 8) {
+            Text(drumrolling ? "🥁" : "🎤")
+                .font(.system(size: 80))
+                .scaleEffect(drumrolling && !reduceMotion ? 1.15 : 1)
+                .animation(drumrolling && !reduceMotion ? .easeInOut(duration: 0.12).repeatForever() : .default, value: drumrolling)
+                .padding(.top, 40)
+                .accessibilityHidden(true)
+
+            Text(caption)
+                .id(caption)
+                .font(.system(size: 26, weight: .heavy))
+                .textCase(.uppercase)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.5)
+                .frame(maxHeight: .infinity)
+                .transition(.opacity)
+                .accessibilityAddTraits(.updatesFrequently)
+        }
+    }
+
+    // MARK: - Standings
+
+    @ViewBuilder
+    private func row(for player: Player, place: Int) -> some View {
+        let shown = finished || revealed.contains(player.id)
+        let lit = !finished && flashing.contains(player.id)
+        let background: Color = lit
+            ? ColorPalette.color(from: player.color)
+            : textColor.opacity(place == 1 && finished ? 0.15 : 0.08)
+
+        HStack(spacing: 0) {
+            Text("\(place).")
+                .frame(width: 34, alignment: .leading)
+                .opacity(0.7)
+            Circle()
+                .fill(ColorPalette.color(from: player.color))
+                .overlay(Circle().strokeBorder(Color.gray.opacity(0.5), lineWidth: 1.5))
+                .frame(width: 12, height: 12)
+                .padding(.trailing, 10)
+                .opacity(shown ? 1 : 0)
+            Text(shown ? name(for: player) : "?")
+                .textCase(.uppercase)
+                .lineLimit(1)
+                .opacity(shown ? 1 : 0.4)
+            Spacer(minLength: 12)
+            Text(shown ? "\(player.score)" : "")
+                .monospacedDigit()
+        }
+        .font(.system(size: 18, weight: .bold))
+        .foregroundStyle(lit ? ColorPalette.textColor(for: player.color) : textColor)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(background)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .scaleEffect(lit && !reduceMotion ? 1.04 : 1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(shown ? "\(place). \(name(for: player)), \(player.score)" : "\(place). Not revealed yet")
+    }
+
+    // MARK: - Countdown
+
+    private func runCountdown() async {
+        await say([.clip("intro")], fallback: Reveal.intro, minimum: 1.5)
+        for step in celebration.steps {
+            guard !Task.isCancelled else { return }
+            switch step.kind {
+            case .place:
+                withAnimation(reduceMotion ? .default : .spring(response: 0.35, dampingFraction: 0.5)) {
+                    revealed.formUnion(step.playerIds)
+                    flashing.formUnion(step.playerIds)
+                    caption = step.caption
+                }
+                if celebration.haptics { HapticManager.medium() }
+                if celebration.sound { SoundManager.shared.playReveal() }
+                let ids = step.playerIds
+                Task {
+                    await pause(0.8)
+                    withAnimation(.easeOut(duration: 0.5)) { flashing.subtract(ids) }
+                }
+                await pause(0.35)
+                await say(step.voice, fallback: step.speech, caption: step.caption, minimum: 1.6)
+                if step.isLast && celebration.sound {
+                    SoundManager.shared.playSadTrombone()
+                    await pause(2.1)
+                }
+                await pause(0.5)
+            case .drumroll:
+                withAnimation { caption = step.caption }
+                drumrolling = true
+                await say(step.voice, fallback: step.speech, minimum: 1.0)
+                if celebration.sound { SoundManager.shared.playDrumroll() }
+                await pause(celebration.sound ? SoundManager.drumrollDuration : 1.2)
+            case .winner:
+                guard !Task.isCancelled else { return }
+                finish(announcing: step)
+            }
+        }
+    }
+
+    /// Plays a line (or hands its caption to VoiceOver), taking at least `minimum` seconds.
+    private func say(_ voice: [Reveal.VoicePart], fallback: String, caption: String? = nil,
+                     minimum: Double, excited: Bool = false) async {
+        let start = ContinuousClock.now
+        if voiceOver {
+            // The announcer would talk over VoiceOver; let VoiceOver read the caption.
+            let text = caption ?? fallback
+            AccessibilityNotification.Announcement(text).post()
+            await pause(1.0 + Double(text.split(separator: " ").count) * 0.35)
+        } else if celebration.sound {
+            await Announcer.shared.announce(voice, fallback: fallback, excited: excited)
+        }
+        let remaining = Duration.seconds(minimum) - (ContinuousClock.now - start)
+        if remaining > .zero { try? await Task.sleep(for: remaining) }
+    }
+
+    private func pause(_ seconds: Double) async {
+        try? await Task.sleep(for: .seconds(seconds))
+    }
+
+    private func skip() {
+        revealTask?.cancel()
+        Announcer.shared.stop()
+        finish(announcing: nil)
+    }
+
+    private func finish(announcing winner: Reveal.Step?) {
+        guard !finished else { return }
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.3) : .easeInOut(duration: 0.8)) {
+            finished = true
+            drumrolling = false
+            flashing = []
+        }
+        if celebration.haptics { HapticManager.success() }
+        if celebration.sound { SoundManager.shared.playWinnerFanfare() }
+        guard let winner, celebration.sound || voiceOver else { return }
+        revealTask = Task {
+            await pause(1.1) // let the fanfare land first
+            guard !Task.isCancelled else { return }
+            await say(winner.voice, fallback: winner.speech, caption: winner.caption, minimum: 0, excited: true)
+        }
     }
 
     private func celebrationButton(_ title: String, action: @escaping () -> Void) -> some View {

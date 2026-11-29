@@ -136,7 +136,18 @@
 
   function initAudio() {
     // Unlock on every user gesture type
-    const unlock = () => ensureAudio();
+    const unlock = () => {
+      ensureAudio();
+      // Fetch the announcer ahead of End Game, once there's a game to end.
+      if (state.soundEnabled && state.players.length >= 2 && !announcer && !announcerLoading) {
+        setTimeout(loadAnnouncer, 2000);
+      }
+    };
+    if (window.speechSynthesis) {
+      try {
+        window.speechSynthesis.addEventListener('voiceschanged', () => { bestVoice = undefined; });
+      } catch (e) { /* not supported */ }
+    }
     document.addEventListener('touchstart', unlock, true);
     document.addEventListener('touchend', unlock, true);
     document.addEventListener('mousedown', unlock, true);
@@ -370,51 +381,285 @@
     });
   }
 
-  // End Game — celebration screen
+  // End-of-game countdown, last place first. Mirrors Reveal in
+  // ios/Scorekeep/Logic/GameLogic.swift; change both together.
+  const REVEAL_INTRO = 'The results are in!';
+  const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh',
+    'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'];
+
+  function ordinal(n) {
+    if (n >= 1 && n <= ORDINALS.length) return ORDINALS[n - 1];
+    const tens = n % 100;
+    const suffix = tens >= 11 && tens <= 13 ? 'th'
+      : n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th';
+    return `${n}${suffix}`;
+  }
+
+  function pointsPhrase(score) {
+    return Math.abs(score) === 1 ? `${score} point` : `${score} points`;
+  }
+
+  function listNames(names) {
+    if (names.length < 2) return names[0] || '';
+    return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  }
+
+  // Announcer clips (docs/voice/announcer.json; ids in scripts/announcer/README.md).
+  // A part is { clip: id } or { say: text } for the phone's voice (names).
+  const RECORDED_PLACES = 20;
+
+  function numberVoice(n) {
+    if (n < 0) return [{ clip: 'minus' }, ...numberVoice(-n)];
+    if (n <= 100) return [{ clip: `n${n}` }];
+    if (n >= 1000000) return [{ say: String(n) }];
+    const parts = [];
+    const thousands = Math.floor(n / 1000), rest = n % 1000;
+    if (thousands > 0) parts.push(...numberVoice(thousands), { clip: 'thousand' });
+    if (Math.floor(rest / 100) > 0) parts.push({ clip: `h${Math.floor(rest / 100)}` });
+    if (rest % 100 > 0) parts.push({ clip: `n${rest % 100}` });
+    return parts;
+  }
+
+  function scoreVoice(score, alternate, each) {
+    if (alternate) return [{ clip: 'with-score-of' }, ...numberVoice(score), ...(each ? [{ clip: 'each' }] : [])];
+    const single = Math.abs(score) === 1;
+    const unit = each
+      ? (single ? [{ clip: 'point' }, { clip: 'each' }] : [{ clip: 'points-each' }])
+      : [{ clip: single ? 'point' : 'points' }];
+    return [{ clip: 'with' }, ...numberVoice(score), ...unit];
+  }
+
+  // Speech engines spell out short all-caps words, so "MAYA" is read as "Maya".
+  // Initials like "TJ" (under three letters) stay as typed.
+  function speakableName(name) {
+    return name.split(' ').map(word => {
+      const letters = word.replace(/[^\p{L}]/gu, '');
+      if (letters.length < 3 || letters !== letters.toUpperCase() || letters === letters.toLowerCase()) return word;
+      return word.charAt(0) + word.slice(1).toLowerCase();
+    }).join(' ');
+  }
+
+  // sorted: best first. Returns [{ kind, ids, place, caption, speech, isLast }].
+  function buildRevealSteps(sorted, nameOf) {
+    const groups = [];
+    sorted.forEach((p, i) => {
+      const last = groups[groups.length - 1];
+      if (last && last.players[0].score === p.score) last.players.push(p);
+      else groups.push({ place: i + 1, players: [p] });
+    });
+
+    const steps = [];
+    groups.slice(1).reverse().forEach((group, i) => {
+      const isLast = i === 0 && groups.length >= 3;
+      const placeWord = isLast ? 'last' : ordinal(group.place);
+      const tied = group.players.length > 1;
+      const s = group.players[0].score;
+      const score = (i % 2 === 1 ? `with a score of ${s}` : `with ${pointsPhrase(s)}`) + (tied ? ' each' : '');
+      const line = who => tied
+        ? `Tied for ${placeWord} place, ${score}, are ${who}.`
+        : `In ${placeWord} place, ${score}, is ${who}.`;
+      const spokenNames = listNames(group.players.map(p => speakableName(nameOf(p))));
+      const opener = isLast
+        ? { clip: tied ? 'tied-last' : 'in-last' }
+        : group.place <= RECORDED_PLACES
+          ? { clip: `${tied ? 'tied' : 'in'}-${group.place}` }
+          : { say: tied ? `Tied for ${placeWord} place,` : `In ${placeWord} place,` };
+      steps.push({
+        kind: 'place',
+        ids: group.players.map(p => p.id),
+        place: group.place,
+        caption: line(listNames(group.players.map(nameOf))),
+        speech: line(spokenNames),
+        voice: [opener, ...scoreVoice(s, i % 2 === 1, tied), { clip: tied ? 'are' : 'is' }, { say: spokenNames }],
+        isLast
+      });
+    });
+
+    const winners = groups[0].players;
+    const ids = winners.map(p => p.id);
+    const drumroll = winners.length > 1 ? 'And the winners are…' : 'And the winner is…';
+    steps.push({ kind: 'drumroll', ids, place: 1, caption: drumroll, speech: drumroll,
+      voice: [{ clip: winners.length > 1 ? 'winners-are' : 'winner-is' }], isLast: false });
+    const points = pointsPhrase(winners[0].score);
+    const winnerLine = who => winners.length > 1 ? `${who}, tied with ${points}!` : `${who}, with ${points}!`;
+    steps.push({
+      kind: 'winner',
+      ids,
+      place: 1,
+      caption: winnerLine(listNames(winners.map(nameOf))),
+      speech: winnerLine(listNames(winners.map(p => speakableName(nameOf(p))))),
+      voice: [
+        { say: listNames(winners.map(p => speakableName(nameOf(p)))) },
+        { clip: winners.length > 1 ? 'tied-with' : 'with-x' },
+        ...numberVoice(winners[0].score),
+        { clip: Math.abs(winners[0].score) === 1 ? 'point-x' : 'points-x' }
+      ],
+      isLast: false
+    });
+    return steps;
+  }
+
+  // The announcer: one recorded file, loaded once, played through Web Audio so it
+  // comes out of the same speaker as the sound effects.
+  let announcer = null; // { buffer, index } once loaded
+  let announcerLoading = null;
+
+  function loadAnnouncer() {
+    if (announcer || announcerLoading) return announcerLoading;
+    ensureAudio();
+    if (!audioContext) return null;
+    announcerLoading = Promise.all([
+      fetch('voice/announcer.json').then(r => r.json()),
+      fetch('voice/announcer.mp3').then(r => r.arrayBuffer())
+        // Safari's old decodeAudioData only takes callbacks.
+        .then(data => new Promise((resolve, reject) => audioContext.decodeAudioData(data, resolve, reject)))
+    ]).then(([index, buffer]) => { announcer = { index, buffer }; }, () => { announcerLoading = null; });
+    return announcerLoading;
+  }
+
+  let activeClip = null;
+  function playClip(id, done) {
+    const entry = announcer && announcer.index[id];
+    if (!entry || !audioContext) { done(); return; }
+    try {
+      const source = audioContext.createBufferSource();
+      source.buffer = announcer.buffer;
+      source.connect(audioContext.destination);
+      source.onended = () => { if (activeClip === source) activeClip = null; done(); };
+      activeClip = source;
+      source.start(0, entry[0], entry[1] + 0.03);
+    } catch (e) {
+      done();
+    }
+  }
+
+  // Plays a line's parts in order: announcer clips, names in the phone's voice.
+  // Without the announcer file (offline, failed load) the phone reads the whole line.
+  function announce(step, opts, done) {
+    if (!announcer) { speak(step.speech, opts, done); return; }
+    let i = 0;
+    let stopped = false;
+    const next = () => {
+      if (stopped) return;
+      const part = step.voice[i++];
+      if (!part) { done(); return; }
+      if (part.clip) playClip(part.clip, next);
+      else speak(part.say, opts, next);
+    };
+    currentAnnouncement = () => { stopped = true; };
+    next();
+  }
+  let currentAnnouncement = null;
+
+  // Nicest installed voice for names: Apple's enhanced/premium voices, Google's and
+  // Microsoft's natural ones, else the default English voice.
+  let bestVoice;
+  function pickVoice() {
+    if (bestVoice !== undefined || !window.speechSynthesis) return bestVoice;
+    const lang = (navigator.language || 'en-US').toLowerCase();
+    const voices = window.speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
+    if (!voices.length) return null; // not loaded yet; try again next time
+    const score = v => {
+      const id = `${v.name} ${v.voiceURI}`.toLowerCase();
+      let s = 0;
+      if (/premium/.test(id)) s += 40;
+      if (/enhanced/.test(id)) s += 30;
+      if (/natural|neural|online/.test(id)) s += 25;
+      if (/google/.test(id)) s += 20;
+      if (/samantha|ava|zoe|evan|nathan|allison|susan|tom/.test(id)) s += 5;
+      if (/compact|eloquence|novelty|bad news|bells|boing|bubbles|cellos|zarvox|trinoids|whisper|wobble|albert|jester|organ|superstar|fred|junior|ralph|kathy|grandpa|grandma|rocko|shelley|sandy|flo|reed|eddy/.test(id)) s -= 50;
+      if (v.lang.toLowerCase() === lang) s += 3;
+      if (v.default) s += 1;
+      return s;
+    };
+    bestVoice = voices.sort((a, b) => score(b) - score(a))[0];
+    return bestVoice;
+  }
+
+  // Reads a line aloud. Calls done once, when speech ends or after a timeout:
+  // some browsers never fire onend (no voices installed, tab in background).
+  let currentUtterance = null;
+  function speak(text, { excited = false } = {}, done = () => {}) {
+    let called = false;
+    const finish = () => { if (!called) { called = true; done(); } };
+    const synth = window.speechSynthesis;
+    if (!synth || typeof SpeechSynthesisUtterance === 'undefined') { finish(); return; }
+    try {
+      const u = new SpeechSynthesisUtterance(text);
+      const voice = pickVoice();
+      if (voice) { u.voice = voice; u.lang = voice.lang; }
+      u.rate = excited ? 1.05 : 1.0;
+      u.pitch = excited ? 1.15 : 1.0;
+      u.onend = finish;
+      u.onerror = finish;
+      currentUtterance = u; // Safari drops onend if the utterance is garbage collected
+      synth.speak(u);
+      setTimeout(finish, 2500 + text.split(' ').length * 600);
+    } catch (e) {
+      finish();
+    }
+  }
+
+  function stopSpeaking() {
+    if (currentAnnouncement) { currentAnnouncement(); currentAnnouncement = null; }
+    if (activeClip) { try { activeClip.stop(); } catch (e) { /* already stopped */ } activeClip = null; }
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* not supported */ }
+    currentUtterance = null;
+  }
+
+  const prefersReducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // End Game: count down from last place, then the winner with confetti
   function endGame() {
     if (state.players.length < 2) return;
 
-    // Find winner(s) — lowest score wins if sorted ascending
+    // Lowest score wins if sorted ascending
     const ascending = state.sortMode === 'asc';
-    const winningScore = ascending
-      ? Math.min(...state.players.map(p => p.score))
-      : Math.max(...state.players.map(p => p.score));
     const sorted = [...state.players].sort((a, b) => ascending ? a.score - b.score : b.score - a.score);
+    const winningScore = sorted[0].score;
     const winners = sorted.filter(p => p.score === winningScore);
+    const nameOf = p => p.name || `Player ${state.players.findIndex(pl => pl.id === p.id) + 1}`;
+    const steps = buildRevealSteps(sorted, nameOf);
+    const placeOf = {};
+    steps.forEach(step => step.ids.forEach(id => { placeOf[id] = step.place; }));
 
     const winnerColor = winners[0].color;
     const winnerTextColor = getTextColor(winnerColor);
-    const winnerName = winners.length > 1
-      ? winners.map(p => escapeHtml(p.name || 'Player')).join(' & ')
-      : escapeHtml(winners[0].name || 'Player');
+    const winnerName = winners.map(p => escapeHtml(nameOf(p))).join(' & ');
+    const sound = state.soundEnabled;
 
     const overlay = document.createElement('div');
-    overlay.className = 'celebration-overlay';
-    overlay.style.background = winnerColor;
-    overlay.style.color = winnerTextColor;
+    overlay.className = 'celebration-overlay revealing';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-label', 'Final results');
 
-    // Build standings (excluding winner row at top)
     const standingsHtml = sorted.map((p, i) => {
-      const name = escapeHtml(p.name || `Player ${state.players.findIndex(pl => pl.id === p.id) + 1}`);
       const opacity = i === 0 ? 0.15 : 0.08;
-      const bg = winnerTextColor === '#FFFFFF'
+      const finalBg = winnerTextColor === '#FFFFFF'
         ? `rgba(255,255,255,${opacity})`
         : `rgba(0,0,0,${opacity})`;
-      return `<div class="celebration-standing-row" style="background:${bg}">
-        <span class="standing-rank">${i + 1}.</span>
-        <span class="standing-name">${name}</span>
+      return `<div class="celebration-standing-row pending" data-id="${escapeHtml(p.id)}"
+        style="--final-bg:${finalBg};--row-bg:rgba(255,255,255,0.08);--player-bg:${p.color};--player-fg:${getTextColor(p.color)}">
+        <span class="standing-rank">${placeOf[p.id]}.</span>
+        <span class="standing-dot" aria-hidden="true"></span>
+        <span class="standing-name">${escapeHtml(nameOf(p))}</span>
+        <span class="standing-hidden" aria-hidden="true">?</span>
         <span class="standing-score">${p.score}</span>
       </div>`;
     }).join('');
 
     overlay.innerHTML = `
+      <div class="celebration-flood" style="background:${winnerColor}"></div>
       <canvas class="celebration-confetti" id="confetti-canvas"></canvas>
       <div class="celebration-content">
+        <div class="reveal-mic" aria-hidden="true">🎤</div>
+        <div class="reveal-caption" aria-live="polite">${escapeHtml(REVEAL_INTRO)}</div>
         <div class="celebration-trophy">🏆</div>
         <div class="celebration-winner-name">${winnerName}</div>
         <div class="celebration-label">${winners.length > 1 ? 'Tied!' : 'Wins!'}</div>
         <div class="celebration-score">${winningScore}</div>
         <div class="celebration-standings">${standingsHtml}</div>
+        <button class="celebration-btn btn-skip-reveal" aria-label="Skip to the winner">Skip</button>
         <div class="celebration-buttons">
           <button class="celebration-btn btn-undo-end">Undo</button>
           <button class="celebration-btn btn-rematch">Rematch</button>
@@ -425,21 +670,129 @@
 
     document.getElementById('app').appendChild(overlay);
 
-    // Start confetti
-    const canvas = document.getElementById('confetti-canvas');
-    startConfetti(canvas);
+    const caption = overlay.querySelector('.reveal-caption');
+    const mic = overlay.querySelector('.reveal-mic');
+    const timers = new Set();
+    let cancelled = false;
+    let finished = false;
 
-    // Play celebration sound
-    playCelebrationSound();
-    haptic('success');
+    const wait = (ms, fn) => {
+      const t = setTimeout(() => { timers.delete(t); if (!cancelled) fn(); }, ms);
+      timers.add(t);
+    };
+    // Announce a step, taking at least minMs, then continue.
+    const say = (step, minMs, next, opts) => {
+      const started = Date.now();
+      const after = () => wait(Math.max(0, minMs - (Date.now() - started)), next);
+      if (sound) announce(step, opts, () => { if (!cancelled) after(); });
+      else after();
+    };
+    const introStep = { speech: REVEAL_INTRO, voice: [{ clip: 'intro' }] };
+    const stopCountdown = () => {
+      cancelled = true;
+      timers.forEach(clearTimeout);
+      timers.clear();
+      stopSpeaking();
+    };
+    const setCaption = text => {
+      caption.textContent = text;
+      caption.classList.remove('pop');
+      void caption.offsetWidth; // restart the animation
+      caption.classList.add('pop');
+    };
 
-    // Button handlers
-    overlay.querySelector('.btn-undo-end').addEventListener('click', () => {
-      overlay.remove();
+    function finish(winnerStep) {
+      if (finished) return;
+      finished = true;
+      // The winner's color floods out from the mic, where the trophy appears.
+      const flood = overlay.querySelector('.celebration-flood');
+      if (mic) {
+        const r = mic.getBoundingClientRect();
+        flood.style.setProperty('--flood-x', `${r.left + r.width / 2}px`);
+        flood.style.setProperty('--flood-y', `${r.top + r.height / 2}px`);
+      }
+      overlay.classList.remove('revealing', 'drumrolling');
+      overlay.classList.add('finished');
+      overlay.style.color = winnerTextColor;
+      overlay.querySelectorAll('.celebration-standing-row').forEach(row => {
+        row.style.setProperty('--row-bg', row.style.getPropertyValue('--final-bg'));
+      });
+      overlay.querySelectorAll('.celebration-standing-row').forEach(row => row.classList.remove('pending'));
+      if (!prefersReducedMotion()) startConfetti(document.getElementById('confetti-canvas'));
+      playWinnerFanfare();
+      haptic('success');
+      if (winnerStep && sound) {
+        cancelled = false;
+        wait(1100, () => announce(winnerStep, { excited: true }, () => {}));
+      }
+    }
+
+    function runStep(i) {
+      const step = steps[i];
+      if (!step) return;
+      if (step.kind === 'place') {
+        step.ids.forEach(id => {
+          const row = overlay.querySelector(`.celebration-standing-row[data-id="${CSS.escape(id)}"]`);
+          if (row) { row.classList.remove('pending'); row.classList.add('revealed'); }
+        });
+        setCaption(step.caption);
+        playRevealSound();
+        haptic('medium');
+        wait(350, () => say(step, 1600, () => {
+          if (step.isLast && sound) {
+            playSadTrombone();
+            wait(2100, () => wait(500, () => runStep(i + 1)));
+          } else {
+            wait(500, () => runStep(i + 1));
+          }
+        }));
+      } else if (step.kind === 'drumroll') {
+        setCaption(step.caption);
+        mic.textContent = '🥁';
+        overlay.classList.add('drumrolling');
+        say(step, 1000, () => {
+          if (sound) playDrumroll();
+          wait(sound ? DRUMROLL_MS : 1200, () => runStep(i + 1));
+        });
+      } else {
+        stopCountdown();
+        finish(step);
+      }
+    }
+
+    // Speaking inside the click unlocks speech on iOS Safari for the later lines
+    // (names). A silent utterance does it without talking over the announcer.
+    stopSpeaking();
+    if (sound && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
+      try {
+        const unlock = new SpeechSynthesisUtterance(' ');
+        unlock.volume = 0;
+        window.speechSynthesis.speak(unlock);
+      } catch (e) { /* not supported */ }
+    }
+    const begin = () => { if (!cancelled) say(introStep, 1500, () => runStep(0)); };
+    const loading = sound ? loadAnnouncer() : null;
+    // Wait briefly for the announcer file if it's still loading; otherwise go on without it.
+    if (loading && !announcer) {
+      let started = false;
+      const go = () => { if (!started) { started = true; begin(); } };
+      loading.then(go);
+      wait(1500, go);
+    } else {
+      begin();
+    }
+
+    const close = () => { stopCountdown(); overlay.remove(); };
+
+    overlay.querySelector('.btn-skip-reveal').addEventListener('click', () => {
+      stopCountdown();
+      finish(null);
     });
 
+    overlay.querySelector('.btn-undo-end').addEventListener('click', close);
+
     overlay.querySelector('.btn-rematch').addEventListener('click', () => {
-      overlay.remove();
+      close();
       pushUndo();
       state.players.forEach(p => { p.score = 0; });
       clearAllDeltas();
@@ -449,7 +802,7 @@
     });
 
     overlay.querySelector('.btn-new-game-end').addEventListener('click', () => {
-      overlay.remove();
+      close();
       newGame();
     });
   }
@@ -562,6 +915,138 @@
         osc.start(t);
         osc.stop(t + 0.85);
       });
+    } catch (e) {
+      // Sound not supported
+    }
+  }
+
+  // Quick upward whoop as each place is revealed
+  function playRevealSound() {
+    if (!state.soundEnabled || !audioReady(playRevealSound)) return;
+    try {
+      const now = audioContext.currentTime;
+      const osc = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      osc.connect(gain);
+      gain.connect(audioContext.destination);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(1100, now + 0.16);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.25, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.start(now);
+      osc.stop(now + 0.22);
+
+      const ping = audioContext.createOscillator();
+      const pingGain = audioContext.createGain();
+      ping.connect(pingGain);
+      pingGain.connect(audioContext.destination);
+      ping.frequency.value = 1320;
+      pingGain.gain.setValueAtTime(0.12, now + 0.12);
+      pingGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      ping.start(now + 0.12);
+      ping.stop(now + 0.28);
+    } catch (e) {
+      // Sound not supported
+    }
+  }
+
+  // Sad trombone for last place: G4, F#4, F4, then a long wobbly E4
+  function playSadTrombone() {
+    if (!state.soundEnabled || !audioReady(playSadTrombone)) return;
+    try {
+      const now = audioContext.currentTime;
+      const filter = audioContext.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1400;
+      filter.connect(audioContext.destination);
+      [[392, 0, 0.34], [370, 0.36, 0.34], [349, 0.72, 0.34], [330, 1.08, 1.0]].forEach(([freq, start, dur], i) => {
+        const osc = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.value = freq;
+        osc.connect(gain);
+        gain.connect(filter);
+        const t = now + start;
+        if (i === 3) {
+          const lfo = audioContext.createOscillator();
+          const depth = audioContext.createGain();
+          lfo.frequency.value = 6;
+          depth.gain.value = freq * 0.025;
+          lfo.connect(depth);
+          depth.connect(osc.frequency);
+          lfo.start(t);
+          lfo.stop(t + dur);
+        }
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.12, t + 0.03);
+        gain.gain.setValueAtTime(0.12, t + dur - 0.07);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        osc.start(t);
+        osc.stop(t + dur + 0.02);
+      });
+    } catch (e) {
+      // Sound not supported
+    }
+  }
+
+  function noiseBuffer(seconds) {
+    const buffer = audioContext.createBuffer(1, Math.floor(audioContext.sampleRate * seconds), audioContext.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    return buffer;
+  }
+
+  // Snare roll that builds for DRUMROLL_MS before the winner is shown
+  const DRUMROLL_MS = 2000;
+  function playDrumroll() {
+    if (!state.soundEnabled || !audioReady(playDrumroll)) return;
+    try {
+      const now = audioContext.currentTime;
+      const duration = DRUMROLL_MS / 1000;
+      const source = audioContext.createBufferSource();
+      source.buffer = noiseBuffer(duration);
+      const filter = audioContext.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 1800;
+      filter.Q.value = 0.7;
+      const gain = audioContext.createGain();
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioContext.destination);
+      // 22 strokes a second, each a quick decaying hit, getting louder
+      gain.gain.setValueAtTime(0, now);
+      for (let t = 0; t < duration; t += 1 / 22) {
+        const level = 0.08 + 0.4 * (t / duration) * (t / duration);
+        gain.gain.setValueAtTime(level, now + t);
+        gain.gain.exponentialRampToValueAtTime(level * 0.08, now + t + 0.04);
+      }
+      source.start(now);
+      source.stop(now + duration);
+    } catch (e) {
+      // Sound not supported
+    }
+  }
+
+  // The fanfare over a cymbal crash, for the winner reveal
+  function playWinnerFanfare() {
+    if (!state.soundEnabled || !audioReady(playWinnerFanfare)) return;
+    playCelebrationSound();
+    try {
+      const now = audioContext.currentTime;
+      const source = audioContext.createBufferSource();
+      source.buffer = noiseBuffer(1.6);
+      const filter = audioContext.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.value = 5000;
+      const gain = audioContext.createGain();
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioContext.destination);
+      gain.gain.setValueAtTime(0.35, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.6);
+      source.start(now);
     } catch (e) {
       // Sound not supported
     }

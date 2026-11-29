@@ -16,6 +16,13 @@ struct Celebration: Identifiable {
     let standings: GameLogic.Standings
     /// Display name per player id, captured when the game ended.
     let names: [String: String]
+    /// The countdown from last place to the winner.
+    let steps: [Reveal.Step]
+    /// Count down to the winner. Off for the screenshot demo, which shows the final screen.
+    var reveal = true
+    /// Sound effects and the spoken countdown.
+    var sound = false
+    var haptics = false
 }
 
 @MainActor
@@ -349,11 +356,14 @@ final class GameViewModel {
     func endGame() {
         guard let standings = GameLogic.standings(players, lowestWins: lowestScoreWins, originalOrder: originalOrder) else { return }
         let names = Dictionary(players.map { ($0.id, GameLogic.displayName(for: $0, in: players)) }, uniquingKeysWith: { first, _ in first })
-        celebration = Celebration(standings: standings, names: names)
-        if effectsEnabled {
-            HapticManager.success()
-            if soundEnabled { SoundManager.shared.playCelebration() }
-        }
+        // The screen plays the fanfare and haptics itself, once the winner is revealed.
+        celebration = Celebration(
+            standings: standings,
+            names: names,
+            steps: Reveal.steps(for: standings, names: names),
+            sound: effectsEnabled && soundEnabled,
+            haptics: effectsEnabled
+        )
     }
 
     /// Same players, scores back to zero.

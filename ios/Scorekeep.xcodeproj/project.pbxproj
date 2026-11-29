@@ -21,6 +21,7 @@
 		4DDA4C2B6B2B1C1F30FE50DE /* Player.swift in Sources */ = {isa = PBXBuildFile; fileRef = 102420DD13FEE46B4F1F3994 /* Player.swift */; };
 		70A1D9E5BD1E60CE78C4ADEE /* DemoData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E6CDC59760892831D057AF6 /* DemoData.swift */; };
 		755F0CC5A9A3445824E826B2 /* PlayerRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1212077D5594B43A18293533 /* PlayerRowView.swift */; };
+		7D70F3F42D6E932DC7C4081A /* announcer.json in Resources */ = {isa = PBXBuildFile; fileRef = D4DA9284AFED2909BACF01EB /* announcer.json */; };
 		80377B2AF7CA4A802B008A5A /* ScorekeepUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 239709F71B22C7F056A120AB /* ScorekeepUITests.swift */; };
 		840F59961C04BCD2001D72EC /* ColorPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6524EAADE0AE12C70217E85 /* ColorPalette.swift */; };
 		96659A3C083C4903F5AAB042 /* SortMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = C77A5F5F4A451EEB1D55B4B3 /* SortMode.swift */; };
@@ -32,6 +33,7 @@
 		D197E173A977BDDF9969C026 /* IncrementPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFD9D4E71D11DC36EDFD71C7 /* IncrementPickerView.swift */; };
 		D25B338D0D23DE1118CE3C6F /* GameViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FA221D53CC56C9DB87BD340 /* GameViewModel.swift */; };
 		E50D32407DD9D64BFA6F3C1B /* TrashTalk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 226741C2B117564E7A60102A /* TrashTalk.swift */; };
+		EADA0E639587F3D4C3E8680B /* announcer.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = EB122844DF99D5E9E25693AF /* announcer.mp3 */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -77,7 +79,9 @@
 		C6524EAADE0AE12C70217E85 /* ColorPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPalette.swift; sourceTree = "<group>"; };
 		C77A5F5F4A451EEB1D55B4B3 /* SortMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SortMode.swift; sourceTree = "<group>"; };
 		CF246C7808E4812DF5BCF4EE /* ScorekeepApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScorekeepApp.swift; sourceTree = "<group>"; };
+		D4DA9284AFED2909BACF01EB /* announcer.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = announcer.json; sourceTree = "<group>"; };
 		E72EF711303A1ABC4E29DF1D /* Scorekeep.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Scorekeep.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		EB122844DF99D5E9E25693AF /* announcer.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = announcer.mp3; sourceTree = "<group>"; };
 		EDD712BC2EC136E08237F54E /* ToastView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToastView.swift; sourceTree = "<group>"; };
 		EF7706157CA780A33E962059 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -91,6 +95,15 @@
 				C77A5F5F4A451EEB1D55B4B3 /* SortMode.swift */,
 			);
 			path = Models;
+			sourceTree = "<group>";
+		};
+		279EB37764F8C586BCF03096 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				D4DA9284AFED2909BACF01EB /* announcer.json */,
+				EB122844DF99D5E9E25693AF /* announcer.mp3 */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		2BC3D4C4106855937CA6F740 /* Utilities */ = {
@@ -120,6 +133,7 @@
 				CF246C7808E4812DF5BCF4EE /* ScorekeepApp.swift */,
 				FB769E8182BADC54E8FF2FDF /* Logic */,
 				1ACCD096A0A62D1961A3A3DD /* Models */,
+				279EB37764F8C586BCF03096 /* Resources */,
 				2BC3D4C4106855937CA6F740 /* Utilities */,
 				CFF11486A86DC4E091BB3401 /* ViewModels */,
 				FEEFD540BC62A1A02B05520D /* Views */,
@@ -298,6 +312,8 @@
 			files = (
 				2ED6719ADB04E4930B04ACBE /* Assets.xcassets in Resources */,
 				231F19ADED7FFC1A5CA9A37C /* PrivacyInfo.xcprivacy in Resources */,
+				7D70F3F42D6E932DC7C4081A /* announcer.json in Resources */,
+				EADA0E639587F3D4C3E8680B /* announcer.mp3 in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

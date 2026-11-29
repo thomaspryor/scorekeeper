@@ -82,5 +82,11 @@ committed project byte for byte. It needs `USER` set (`USER=ci xcodegen generate
   before each step. A `repeatForever` animation left in the view tree (even at
   opacity 0) keeps it busy, so the test stalls ~45 s and misses timed UI. Remove
   such views with `if`, don't hide them. (The countdown's drum, Nov 2026.)
+- **Voice picking:** never rank voices by "best guess" keywords. iPhones ship joke
+  voices (Bahh, Grandpa, Zarvox...) and Apple's normal voices are labelled
+  "compact", so a scoring scheme picked Bahh for names. Rule (both apps,
+  `VoicePick` / `chooseVoice`): Premium/Enhanced (or Google/Microsoft natural) or
+  else the system default, chosen once per countdown. The smoke test offers a
+  joke-voice list and must get the default.
 - **`Dictionary(uniqueKeysWithValues:)` traps on duplicate keys.** Use
   `uniquingKeysWith:` for anything built from saved data, and dedupe ids on load.

@@ -387,24 +387,28 @@ final class Announcer: NSObject {
         }
     }
 
-    /// Nicest installed English voice: premium, then enhanced, then the default.
-    /// Novelty voices (Bells, Zarvox...) and Personal Voice are never picked.
+    /// Premium or Enhanced voice if one is installed, else the system default.
+    /// Chosen once, so it never changes partway through a game (see VoicePick).
     private lazy var voice: AVSpeechSynthesisVoice? = {
-        let language = AVSpeechSynthesisVoice.currentLanguageCode()
-        let candidates = AVSpeechSynthesisVoice.speechVoices().filter {
-            $0.language.hasPrefix("en")
-                && !$0.voiceTraits.contains(.isNoveltyVoice)
-                && !$0.voiceTraits.contains(.isPersonalVoice)
-        }
-        func rank(_ v: AVSpeechSynthesisVoice) -> Int {
-            let quality = switch v.quality {
-            case .premium: 300
-            case .enhanced: 200
-            default: 100
+        let installed = AVSpeechSynthesisVoice.speechVoices()
+        let candidates = installed.map { voice -> VoicePick.Voice in
+            let quality: VoicePick.Voice.Quality = switch voice.quality {
+            case .premium: .premium
+            case .enhanced: .enhanced
+            default: .standard
             }
-            return quality + (v.language == language ? 10 : 0)
+            return VoicePick.Voice(
+                identifier: voice.identifier,
+                language: voice.language,
+                quality: quality,
+                isNovelty: voice.voiceTraits.contains(.isNoveltyVoice) || voice.voiceTraits.contains(.isPersonalVoice)
+            )
         }
-        return candidates.max { rank($0) < rank($1) } ?? AVSpeechSynthesisVoice(language: language)
+        let language = AVSpeechSynthesisVoice.currentLanguageCode()
+        if let id = VoicePick.choose(candidates, language: language), let chosen = AVSpeechSynthesisVoice(identifier: id) {
+            return chosen
+        }
+        return AVSpeechSynthesisVoice(language: language)
     }()
 
     /// Returns when the line has been spoken, or after a timeout if the voice never

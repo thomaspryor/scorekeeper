@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// End of game: counts down from last place to the winner, with an announcer reading each
-/// place, then the winner's color floods the screen with confetti. Both phases share one
-/// layout (header slot, rows, buttons) so the reveal reads as one screen changing.
+/// place, then shows the winner with confetti. Both phases share one layout, and the rows
+/// are the scoreboard's own bars (PlayerRowView's colors, fonts and height).
 struct CelebrationView: View {
     let celebration: Celebration
     let onBack: () -> Void
@@ -14,8 +14,6 @@ struct CelebrationView: View {
 
     /// Players whose place has been announced.
     @State private var revealed: Set<String> = []
-    /// Rows briefly lit in their player's color as they're revealed.
-    @State private var flashing: Set<String> = []
     @State private var caption = Reveal.intro
     @State private var drumrolling = false
     @State private var finished: Bool
@@ -29,11 +27,8 @@ struct CelebrationView: View {
         _finished = State(initialValue: !celebration.reveal)
     }
 
-    private static let countdownBackground = ColorPalette.color(from: "#111111")
-
     private var standings: GameLogic.Standings { celebration.standings }
-    private var winnerColor: String { standings.winners[0].color }
-    private var textColor: Color { finished ? ColorPalette.textColor(for: winnerColor) : .white }
+    private let textColor = Color.white
 
     private var winnerName: String {
         standings.winners.map { name(for: $0) }.joined(separator: " & ")
@@ -52,8 +47,7 @@ struct CelebrationView: View {
 
     var body: some View {
         ZStack {
-            Self.countdownBackground.ignoresSafeArea()
-            flood.ignoresSafeArea()
+            Color.black.ignoresSafeArea()
 
             if finished && !reduceMotion {
                 // Screenshot demo: keep it falling so a slow simulator still
@@ -64,7 +58,7 @@ struct CelebrationView: View {
             }
 
             ScrollView {
-                VStack(spacing: 8) {
+                VStack(spacing: 0) {
                     // Both headers take the same space, so nothing below moves at the reveal.
                     ZStack(alignment: .top) {
                         winnerHeader
@@ -78,14 +72,17 @@ struct CelebrationView: View {
                                 .transition(.opacity)
                         }
                     }
+                    .padding(.horizontal, 24)
+                    .frame(maxWidth: 520)
+                    .padding(.bottom, 24)
 
-                    VStack(spacing: 6) {
+                    // Edge to edge with no gaps, like the scoreboard.
+                    VStack(spacing: 0) {
                         let places = places
                         ForEach(standings.ranked) { player in
                             row(for: player, place: places[player.id] ?? 1)
                         }
                     }
-                    .padding(.top, 16)
 
                     ZStack {
                         HStack(spacing: 10) {
@@ -102,11 +99,11 @@ struct CelebrationView: View {
                                 .accessibilityHint("Shows the winner now")
                         }
                     }
+                    .padding(.horizontal, 24)
+                    .frame(maxWidth: 520)
                     .padding(.top, 24)
                     .padding(.bottom, 32)
                 }
-                .padding(.horizontal, 24)
-                .frame(maxWidth: 520)
                 .frame(maxWidth: .infinity)
             }
         }
@@ -119,20 +116,6 @@ struct CelebrationView: View {
             revealTask?.cancel()
             Announcer.shared.stop()
         }
-    }
-
-    /// The winner's color, growing from the drum (where the trophy appears) to fill the screen.
-    private var flood: some View {
-        GeometryReader { geo in
-            let diameter = 2.5 * max(geo.size.width, geo.size.height)
-            Circle()
-                .fill(ColorPalette.color(from: winnerColor))
-                .frame(width: diameter, height: diameter)
-                .scaleEffect(finished ? 1 : 0.001)
-                .position(x: geo.size.width / 2, y: geo.size.height * 0.2)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     // MARK: - Headers
@@ -186,39 +169,41 @@ struct CelebrationView: View {
 
     // MARK: - Standings
 
+    /// A scoreboard bar (same as PlayerRowView): the player's color, 20pt name, 28pt score,
+    /// as tall as a row with its +/- buttons. Not yet announced: a dark bar with a "?".
     @ViewBuilder
     private func row(for player: Player, place: Int) -> some View {
         let shown = finished || revealed.contains(player.id)
-        let lit = !finished && flashing.contains(player.id)
-        let background: Color = lit
-            ? ColorPalette.color(from: player.color)
-            : textColor.opacity(place == 1 && finished ? 0.15 : 0.08)
+        let background = shown ? ColorPalette.color(from: player.color) : Color(white: 0.11)
+        let foreground = shown ? ColorPalette.textColor(for: player.color) : Color.white
 
-        HStack(spacing: 0) {
+        HStack(spacing: 8) {
             Text("\(place).")
-                .frame(width: 34, alignment: .leading)
-                .opacity(0.7)
-            Circle()
-                .fill(ColorPalette.color(from: player.color))
-                .overlay(Circle().strokeBorder(Color.gray.opacity(0.5), lineWidth: 1.5))
-                .frame(width: 12, height: 12)
-                .padding(.trailing, 10)
-                .opacity(shown ? 1 : 0)
+                .font(.system(size: 16, weight: .bold))
+                .frame(minWidth: 28, alignment: .leading)
+                .opacity(0.6)
             Text(shown ? name(for: player) : "?")
+                .font(.system(size: 20, weight: .bold))
                 .textCase(.uppercase)
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .opacity(shown ? 1 : 0.4)
-            Spacer(minLength: 12)
-            Text(shown ? "\(player.score)" : "")
-                .monospacedDigit()
+            Spacer(minLength: 4)
+            if shown {
+                Text("\(player.score)")
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
         }
-        .font(.system(size: 18, weight: .bold))
-        .foregroundStyle(lit ? ColorPalette.textColor(for: player.color) : textColor)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 66) // PlayerRowView: 50pt buttons + 8pt padding top and bottom
+        .frame(maxWidth: .infinity)
         .background(background)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .scaleEffect(lit && !reduceMotion ? 1.04 : 1)
+        .foregroundStyle(foreground)
+        .rotation3DEffect(.degrees(shown || reduceMotion ? 0 : 80), axis: (x: 1, y: 0, z: 0))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(shown ? "\(place). \(name(for: player)), \(player.score)" : "\(place). Not revealed yet")
     }
@@ -231,18 +216,12 @@ struct CelebrationView: View {
             guard !Task.isCancelled else { return }
             switch step.kind {
             case .place:
-                withAnimation(reduceMotion ? .default : .spring(response: 0.35, dampingFraction: 0.5)) {
+                withAnimation(reduceMotion ? .default : .spring(response: 0.4, dampingFraction: 0.6)) {
                     revealed.formUnion(step.playerIds)
-                    flashing.formUnion(step.playerIds)
                     caption = step.caption
                 }
                 if celebration.haptics { HapticManager.medium() }
                 if celebration.sound { SoundManager.shared.playReveal() }
-                let ids = step.playerIds
-                Task {
-                    await pause(0.8)
-                    withAnimation(.easeOut(duration: 0.5)) { flashing.subtract(ids) }
-                }
                 await pause(0.35)
                 await say(step.voice, fallback: step.speech, caption: step.caption, minimum: 1.6)
                 if step.isLast && celebration.sound {
@@ -291,10 +270,9 @@ struct CelebrationView: View {
 
     private func finish(announcing winner: Reveal.Step?) {
         guard !finished else { return }
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.3) : .easeInOut(duration: 0.8)) {
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.3) : .spring(response: 0.5, dampingFraction: 0.7)) {
             finished = true
             drumrolling = false
-            flashing = []
         }
         if celebration.haptics { HapticManager.success() }
         if celebration.sound { SoundManager.shared.playWinnerFanfare() }

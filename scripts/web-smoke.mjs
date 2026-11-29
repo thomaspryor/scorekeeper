@@ -46,8 +46,27 @@ try {
     AudioContext.prototype.createOscillator = function () { window.__tones++; return create.call(this); };
     // Record what the end-of-game countdown says. The fake voice "talks" for 200ms.
     window.__spoken = [];
+    window.__voicesUsed = [];
+    // iPhone-like voice list: the normal compact voice plus joke voices. Names must
+    // stay on the default voice unless an Enhanced/Premium one is offered.
+    const voice = (name, voiceURI, lang = 'en-US') => ({ name, voiceURI, lang, default: false, localService: true });
+    window.__voices = [
+      voice('Samantha', 'com.apple.voice.compact.en-US.Samantha'),
+      voice('Grandpa', 'com.apple.eloquence.en-US.Grandpa'),
+      voice('Rocko', 'com.apple.eloquence.en-US.Rocko'),
+      voice('Bahh', 'com.apple.speech.synthesis.voice.Bahh'),
+      voice('Good News', 'com.apple.speech.synthesis.voice.GoodNews'),
+      voice('Zarvox', 'com.apple.speech.synthesis.voice.Zarvox'),
+      voice('Thomas', 'com.apple.voice.compact.fr-FR.Thomas', 'fr-FR'),
+    ];
+    window.speechSynthesis.getVoices = () => window.__voices;
+    // A plain stand-in, so the fake voices above can be assigned to it.
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; this.voice = null; } };
     window.speechSynthesis.speak = u => {
-      if (u.text.trim()) window.__spoken.push(u.text);
+      if (u.text.trim()) {
+        window.__spoken.push(u.text);
+        window.__voicesUsed.push(u.voice ? u.voice.name : 'default');
+      }
       setTimeout(() => u.onend && u.onend(), 200);
     };
     // Record announcer clips by where they start in the announcer file.
@@ -111,13 +130,42 @@ try {
   check(JSON.stringify(clips) === JSON.stringify([
     'intro', 'in-2', 'with', 'n0', 'points', 'is', 'winner-is', 'with-x', 'n1', 'point-x',
   ]), `the announcer plays its clips in order (${JSON.stringify(clips)})`);
+  const voicesUsed = await page.evaluate(() => window.__voicesUsed);
+  check(voicesUsed.every(v => v === 'default'),
+    `names use the default voice, never a joke voice like Grandpa (${JSON.stringify(voicesUsed)})`);
   await page.click('.btn-undo-end');
 
+  // With an Enhanced voice installed, every name in the countdown uses it.
+  await page.evaluate(() => {
+    window.__voices.push({ name: 'Ava (Enhanced)', voiceURI: 'com.apple.voice.enhanced.en-US.Ava', lang: 'en-US' });
+    window.__voicesUsed = [];
+  });
+  await page.click('#btn-end-game');
+  await page.waitForFunction(() => window.__voicesUsed.length >= 1, null, { timeout: 15000 });
+  const enhanced = await page.evaluate(() => window.__voicesUsed);
+  check(enhanced.every(v => v === 'Ava (Enhanced)'), `an Enhanced voice is used when installed (${JSON.stringify(enhanced)})`);
+  await page.click('.btn-skip-reveal');
+  await page.click('.btn-undo-end');
+  await page.evaluate(() => window.__voices.pop());
+
   // Skip jumps straight to the winner.
+  const boardRow = await page.evaluate(() => {
+    const r = document.querySelector('.player-row');
+    return { height: r.getBoundingClientRect().height, width: r.getBoundingClientRect().width,
+      bg: getComputedStyle(r).backgroundColor, font: getComputedStyle(r.querySelector('.player-name')).fontSize };
+  });
   await page.click('#btn-end-game');
   await page.click('.btn-skip-reveal');
   check(await page.isVisible('.celebration-winner-name'), 'skip shows the winner at once');
   check(await page.locator('.celebration-standing-row.pending').count() === 0, 'skip reveals every place');
+  // The end screen's rows are the scoreboard's bars: same size, color and name font.
+  const endRow = await page.evaluate(id => {
+    const r = document.querySelector(`.celebration-standing-row[data-id="${id}"]`);
+    return { height: r.getBoundingClientRect().height, width: r.getBoundingClientRect().width,
+      bg: getComputedStyle(r).backgroundColor, font: getComputedStyle(r.querySelector('.standing-name')).fontSize };
+  }, await page.getAttribute('.player-row', 'data-id'));
+  check(JSON.stringify(endRow) === JSON.stringify(boardRow),
+    `end screen rows match the scoreboard rows (${JSON.stringify(endRow)} vs ${JSON.stringify(boardRow)})`);
   await page.click('.btn-undo-end');
 
   // An "Undo" toast must close once another step is recorded, or its button

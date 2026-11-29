@@ -73,6 +73,8 @@ When wrapping up, name the best next task. Don't just say "done".
 - Dark UI, black background. Player rows are full-bleed bars in the player's
   color with auto black/white text. Palette (both apps): `#FF4136 #FF851B
   #FFDC00 #2ECC40 #01FF70 #39CCCC #0074D9 #B10DC9 #F012BE #AAAAAA #111111 #FFFFFF`.
+- Reuse the scoreboard's look on every screen (the end screen's rows are the
+  same bars, checked by `web-smoke.mjs`). Don't invent new row styles or sizes.
 - Mobile first, one-handed, readable across a table. Fast, tactile feedback:
   haptics, synthesized sounds, swipe gestures.
 - Every control needs a VoiceOver label (iOS) or `aria-label` (web).

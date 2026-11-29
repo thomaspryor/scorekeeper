@@ -259,6 +259,38 @@ final class GameLogicTests: XCTestCase {
         XCTAssertEqual(Reveal.speakable("D'ARCY"), "D'arcy")
     }
 
+    // MARK: - Voice for names
+
+    private func voice(_ id: String, _ quality: VoicePick.Voice.Quality = .standard,
+                       language: String = "en-US", novelty: Bool = false) -> VoicePick.Voice {
+        VoicePick.Voice(identifier: id, language: language, quality: quality, isNovelty: novelty)
+    }
+
+    /// An iPhone with no downloaded voices: stay on the default, never a joke voice.
+    func testVoicePickKeepsTheDefaultWithoutAGoodVoice() {
+        let installed = [
+            voice("com.apple.voice.compact.en-US.Samantha"),
+            voice("com.apple.eloquence.en-US.Grandpa"),
+            voice("com.apple.eloquence.en-US.Rocko"),
+            voice("com.apple.speech.synthesis.voice.Bahh", novelty: true),
+            voice("com.apple.speech.synthesis.voice.Zarvox", novelty: true),
+        ]
+        XCTAssertNil(VoicePick.choose(installed, language: "en-US"))
+    }
+
+    func testVoicePickPrefersPremiumThenEnhancedInTheUsersLanguage() {
+        let installed = [
+            voice("com.apple.voice.compact.en-US.Samantha"),
+            voice("com.apple.voice.enhanced.en-GB.Daniel", .enhanced, language: "en-GB"),
+            voice("com.apple.voice.enhanced.en-US.Ava", .enhanced),
+            voice("com.apple.voice.enhanced.fr-FR.Thomas", .premium, language: "fr-FR"),
+            voice("com.apple.eloquence.en-US.Grandpa", .enhanced),
+        ]
+        XCTAssertEqual(VoicePick.choose(installed, language: "en_US"), "com.apple.voice.enhanced.en-US.Ava")
+        let withPremium = installed + [voice("com.apple.voice.premium.en-GB.Serena", .premium, language: "en-GB")]
+        XCTAssertEqual(VoicePick.choose(withPremium, language: "en-US"), "com.apple.voice.premium.en-GB.Serena")
+    }
+
     // MARK: - Persistence model
 
     func testPlayerDecodesWithMissingFields() throws {

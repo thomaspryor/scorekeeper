@@ -45,9 +45,66 @@ struct CelebrationView: View {
         return places
     }
 
+    /// Six or more players: a smaller header so more of the list fits.
+    private var crowded: Bool { standings.ranked.count > 5 }
+
+    /// Row the list should scroll to: the place just announced, or the top. The serial
+    /// makes asking for the same row twice (Replay) still scroll.
+    private struct ScrollRequest: Equatable {
+        let id: String
+        let serial: Int
+    }
+    @State private var scrollRequest: ScrollRequest?
+
+    private func scroll(to id: String?) {
+        guard let id else { return }
+        scrollRequest = ScrollRequest(id: id, serial: (scrollRequest?.serial ?? 0) + 1)
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // The header stays put while a long list scrolls beneath it, so the
+                // announcement is always readable. Both headers share the same slot.
+                ZStack(alignment: .top) {
+                    winnerHeader
+                        .opacity(finished ? 1 : 0)
+                        .scaleEffect(finished || reduceMotion ? 1 : 0.6)
+                        .accessibilityHidden(!finished)
+                    // Removed (not hidden) once finished: the drum's endless shake
+                    // must stop, or the app never goes idle (the UI test waits on that).
+                    if !finished {
+                        countdownHeader
+                            .transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .frame(maxWidth: 520)
+                .padding(.bottom, crowded ? 12 : 24)
+
+                // Edge to edge with no gaps, like the scoreboard.
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            let places = places
+                            ForEach(standings.ranked) { player in
+                                row(for: player, place: places[player.id] ?? 1)
+                                    .id(player.id)
+                            }
+                        }
+                    }
+                    .onChange(of: scrollRequest) { _, request in
+                        guard let id = request?.id else { return }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) {
+                            proxy.scrollTo(id, anchor: id == standings.ranked.first?.id ? .top : .center)
+                        }
+                    }
+                }
+
+                actionBar
+            }
 
             if finished && !reduceMotion {
                 // Screenshot demo: keep it falling so a slow simulator still
@@ -55,56 +112,6 @@ struct CelebrationView: View {
                 ConfettiView(loops: DemoScenario.current == .celebration)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
-            }
-
-            ScrollView {
-                VStack(spacing: 0) {
-                    // Both headers take the same space, so nothing below moves at the reveal.
-                    ZStack(alignment: .top) {
-                        winnerHeader
-                            .opacity(finished ? 1 : 0)
-                            .scaleEffect(finished || reduceMotion ? 1 : 0.6)
-                            .accessibilityHidden(!finished)
-                        // Removed (not hidden) once finished: the drum's endless shake
-                        // must stop, or the app never goes idle (the UI test waits on that).
-                        if !finished {
-                            countdownHeader
-                                .transition(.opacity)
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .frame(maxWidth: 520)
-                    .padding(.bottom, 24)
-
-                    // Edge to edge with no gaps, like the scoreboard.
-                    VStack(spacing: 0) {
-                        let places = places
-                        ForEach(standings.ranked) { player in
-                            row(for: player, place: places[player.id] ?? 1)
-                        }
-                    }
-
-                    ZStack {
-                        HStack(spacing: 10) {
-                            celebrationButton("Back", action: onBack)
-                            celebrationButton("Rematch", action: onRematch)
-                            celebrationButton("New Game", action: onNewGame)
-                        }
-                        .opacity(finished ? 1 : 0)
-                        .allowsHitTesting(finished)
-                        .accessibilityHidden(!finished)
-
-                        if !finished {
-                            celebrationButton("Skip", action: skip)
-                                .accessibilityHint("Shows the winner now")
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .frame(maxWidth: 520)
-                    .padding(.top, 24)
-                    .padding(.bottom, 32)
-                }
-                .frame(maxWidth: .infinity)
             }
         }
         .foregroundStyle(textColor)
@@ -118,28 +125,53 @@ struct CelebrationView: View {
         }
     }
 
+    /// One slim row of buttons pinned under the list, so it never crowds the standings.
+    /// Skip takes the same spot during the countdown.
+    private var actionBar: some View {
+        ZStack {
+            HStack(spacing: 8) {
+                celebrationButton("Back", action: onBack)
+                celebrationButton("Replay", action: replay)
+                    .accessibilityHint("Plays the countdown again")
+                celebrationButton("Rematch", action: onRematch)
+                celebrationButton("New Game", action: onNewGame)
+            }
+            .opacity(finished ? 1 : 0)
+            .allowsHitTesting(finished)
+            .accessibilityHidden(!finished)
+
+            if !finished {
+                celebrationButton("Skip", action: skip)
+                    .accessibilityHint("Shows the winner now")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 560)
+    }
+
     // MARK: - Headers
 
     private var winnerHeader: some View {
         VStack(spacing: 8) {
             Text("🏆")
-                .font(.system(size: 80))
-                .padding(.top, 40)
+                .font(.system(size: crowded ? 48 : 80))
+                .padding(.top, crowded ? 12 : 40)
                 .accessibilityHidden(true)
 
             Text(winnerName)
-                .font(.system(size: 34, weight: .heavy))
+                .font(.system(size: crowded ? 26 : 34, weight: .heavy))
                 .textCase(.uppercase)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .minimumScaleFactor(0.5)
 
             Text(standings.winners.count > 1 ? "Tied!" : "Wins!")
-                .font(.system(size: 22, weight: .bold))
+                .font(.system(size: crowded ? 17 : 22, weight: .bold))
                 .opacity(0.8)
 
             Text("\(standings.winningScore)")
-                .font(.system(size: 56, weight: .heavy, design: .rounded))
+                .font(.system(size: crowded ? 38 : 56, weight: .heavy, design: .rounded))
                 .monospacedDigit()
                 .accessibilityLabel("with \(standings.winningScore) points")
         }
@@ -149,19 +181,18 @@ struct CelebrationView: View {
     private var countdownHeader: some View {
         VStack(spacing: 8) {
             Text(drumrolling ? "🥁" : "🎤")
-                .font(.system(size: 80))
+                .font(.system(size: crowded ? 48 : 80))
                 .scaleEffect(drumrolling && !reduceMotion ? 1.15 : 1)
                 .animation(drumrolling && !reduceMotion ? .easeInOut(duration: 0.12).repeatForever() : .default, value: drumrolling)
-                .padding(.top, 40)
+                .padding(.top, crowded ? 12 : 40)
                 .accessibilityHidden(true)
 
             Text(caption)
                 .id(caption)
-                .font(.system(size: 26, weight: .heavy))
+                .font(.system(size: crowded ? 20 : 26, weight: .heavy))
                 .textCase(.uppercase)
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.5)
-                .frame(maxHeight: .infinity)
                 .transition(.opacity)
                 .accessibilityAddTraits(.updatesFrequently)
         }
@@ -220,6 +251,7 @@ struct CelebrationView: View {
                     revealed.formUnion(step.playerIds)
                     caption = step.caption
                 }
+                scroll(to: step.playerIds.first)
                 if celebration.haptics { HapticManager.medium() }
                 if celebration.sound { SoundManager.shared.playReveal() }
                 await pause(0.35)
@@ -262,6 +294,18 @@ struct CelebrationView: View {
         try? await Task.sleep(for: .seconds(seconds))
     }
 
+    /// Plays the whole countdown again over the same standings.
+    private func replay() {
+        revealTask?.cancel()
+        Announcer.shared.stop()
+        revealed = []
+        caption = Reveal.intro
+        drumrolling = false
+        withAnimation(.easeInOut(duration: 0.3)) { finished = false }
+        scroll(to: standings.ranked.first?.id)
+        revealTask = Task { await runCountdown() }
+    }
+
     private func skip() {
         revealTask?.cancel()
         Announcer.shared.stop()
@@ -274,6 +318,7 @@ struct CelebrationView: View {
             finished = true
             drumrolling = false
         }
+        scroll(to: standings.ranked.first?.id)
         if celebration.haptics { HapticManager.success() }
         if celebration.sound { SoundManager.shared.playWinnerFanfare() }
         guard let winner, celebration.sound || voiceOver else { return }
@@ -287,12 +332,12 @@ struct CelebrationView: View {
     private func celebrationButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, minHeight: 50)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(textColor.opacity(0.15))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
     }

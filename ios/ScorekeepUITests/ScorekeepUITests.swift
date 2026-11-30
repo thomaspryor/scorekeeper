@@ -50,6 +50,11 @@ final class ScorekeepUITests: XCTestCase {
         XCTAssertTrue(secondPlace.waitForExistence(timeout: 10), "the countdown announces second place")
         XCTAssertTrue(app.staticTexts["Wins!"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["Skip"].exists, "Skip goes away once the winner is shown")
+        // Replay runs the countdown again; Skip brings the winner straight back.
+        app.buttons["Replay"].tap()
+        XCTAssertTrue(app.buttons["Skip"].waitForExistence(timeout: 5), "Replay restarts the countdown")
+        app.buttons["Skip"].tap()
+        XCTAssertTrue(app.staticTexts["Wins!"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["LEO"].exists)
         app.buttons["Back"].tap()
         XCTAssertTrue(app.staticTexts["LEO score 4"].waitForExistence(timeout: 5))

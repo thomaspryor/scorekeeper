@@ -8,7 +8,7 @@
 | Undo button + shake to undo, bursts are one step | yes | yes (1.0) |
 | Sort cycle: high-low, low-high, original | yes | yes (1.0) |
 | End game: winner, standings, confetti, fanfare, rematch | yes | yes (1.0) |
-| End game countdown: last place up, read aloud, drumroll, Skip | yes | yes (next) |
+| End game countdown: last place up, read aloud, drumroll, Skip, Replay | yes | yes (next) |
 | Lowest score wins when sorted low-high | yes | yes (1.0) |
 | Trash talk bar | yes | yes (1.0) |
 | Save / load / delete past games | yes | yes |

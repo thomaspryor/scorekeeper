@@ -197,16 +197,25 @@ final class SoundManager {
         guard consecutiveFailures < 2, let clip = announcerClips?[id] else { return }
         ensureSetup()
         guard let engine, let voiceNode else { return }
+        // The phone's voice (reading a name) can leave the session inactive; wake it.
+        try? AVAudioSession.sharedInstance().setActive(true)
         if !engine.isRunning {
             startEngine()
             guard engine.isRunning else { return }
         }
+        // A stalled engine never reports the clip as played; don't let that freeze the countdown.
+        let limit = Double(clip.frameLength) / clip.format.sampleRate + 1
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = ResumeOnce(continuation)
             // Called once the clip has been heard, or when stopVoice() stops the node.
             voiceNode.scheduleBuffer(clip, completionCallbackType: .dataPlayedBack) { _ in
-                continuation.resume()
+                once.resume()
             }
             if !voiceNode.isPlaying { voiceNode.play() }
+            Task {
+                try? await Task.sleep(for: .seconds(limit))
+                once.resume()
+            }
         }
     }
 
@@ -465,5 +474,24 @@ extension Announcer: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor in self.finished(id) }
+    }
+}
+
+/// Resumes a continuation exactly once, whichever caller gets there first (the audio
+/// thread's completion handler or a timeout).
+private final class ResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume() {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume()
     }
 }

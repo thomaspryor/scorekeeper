@@ -88,5 +88,11 @@ committed project byte for byte. It needs `USER` set (`USER=ci xcodegen generate
   `VoicePick` / `chooseVoice`): Premium/Enhanced (or Google/Microsoft natural) or
   else the system default, chosen once per countdown. The smoke test offers a
   joke-voice list and must get the default.
+- **iOS Safari 'interrupted' audio:** after the phone's voice speaks, Safari
+  parks Web Audio in `state === 'interrupted'` (not 'suspended'). Resume from any
+  non-running state, inside a tap (End Game, Replay), and check the state before
+  playing announcer clips; each clip also has a timeout. The second countdown
+  used to play names only. The smoke test fakes 'interrupted' and checks the
+  announcer wakes. iOS app: clips re-activate the session and time out too.
 - **`Dictionary(uniqueKeysWithValues:)` traps on duplicate keys.** Use
   `uniquingKeysWith:` for anything built from saved data, and dedupe ids on load.

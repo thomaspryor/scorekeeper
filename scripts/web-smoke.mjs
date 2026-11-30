@@ -69,6 +69,11 @@ try {
       }
       setTimeout(() => u.onend && u.onend(), 200);
     };
+    // Keep a handle on the app's audio context, to put it in iOS's 'interrupted' state.
+    const Context = window.AudioContext;
+    window.AudioContext = class extends Context {
+      constructor(...args) { super(...args); window.__ctx = this; }
+    };
     // Record announcer clips by where they start in the announcer file.
     window.__clipStarts = [];
     const start = AudioBufferSourceNode.prototype.start;
@@ -166,6 +171,27 @@ try {
   }, await page.getAttribute('.player-row', 'data-id'));
   check(JSON.stringify(endRow) === JSON.stringify(boardRow),
     `end screen rows match the scoreboard rows (${JSON.stringify(endRow)} vs ${JSON.stringify(boardRow)})`);
+  const bar = await page.evaluate(() => document.querySelector('.celebration-actions').getBoundingClientRect().height);
+  check(bar <= 70, `the end buttons are one slim row (${bar}px)`);
+
+  // iOS parks Web Audio in 'interrupted' after the phone's voice speaks. The next
+  // countdown (here: Replay) must wake it, or the announcer goes silent (it did).
+  await page.evaluate(() => {
+    const ctx = window.__ctx;
+    let fake = 'interrupted';
+    Object.defineProperty(ctx, 'state', { configurable: true, get: () => fake });
+    const resume = ctx.resume.bind(ctx);
+    window.__resumed = 0;
+    ctx.resume = () => { window.__resumed++; fake = 'running'; return resume(); };
+    window.__clipStarts = [];
+  });
+  await page.click('.btn-replay');
+  check(await page.locator('.celebration-overlay.revealing').count() === 1, 'Replay starts the countdown again');
+  await page.waitForFunction(() => window.__clipStarts.length >= 1, null, { timeout: 5000 }).catch(() => {});
+  const replay = await page.evaluate(() => ({ resumed: window.__resumed, clips: window.__clipStarts.length }));
+  check(replay.resumed > 0 && replay.clips > 0,
+    `an interrupted audio engine is woken and the announcer plays again (${JSON.stringify(replay)})`);
+  await page.click('.btn-skip-reveal');
   await page.click('.btn-undo-end');
 
   // An "Undo" toast must close once another step is recorded, or its button

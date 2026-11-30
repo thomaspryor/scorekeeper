@@ -108,8 +108,11 @@
       }
       audioContext = new (window.AudioContext || window.webkitAudioContext)();
     }
-    if (audioContext.state === 'suspended') {
-      audioContext.resume();
+    // Any paused state, not just 'suspended': iOS Safari parks the context in
+    // 'interrupted' after other audio (the phone's voice reading a name) and
+    // only a resume() during a tap brings it back.
+    if (audioContext.state !== 'running' && audioContext.state !== 'closed') {
+      audioContext.resume().catch(() => {});
     }
     // Play a silent buffer to unlock audio on iOS
     if (!audioUnlocked && audioContext.state === 'running') {
@@ -515,37 +518,56 @@
     return announcerLoading;
   }
 
+  // Calls back once the audio context is running, or with false after a short wait.
+  function whenAudioRunning(callback) {
+    ensureAudio();
+    if (!audioContext) { callback(false); return; }
+    if (audioContext.state === 'running') { callback(true); return; }
+    let answered = false;
+    const answer = ok => { if (!answered) { answered = true; callback(ok); } };
+    audioContext.resume().then(() => answer(audioContext.state === 'running'), () => answer(false));
+    setTimeout(() => answer(audioContext.state === 'running'), 800);
+  }
+
   let activeClip = null;
   function playClip(id, done) {
     const entry = announcer && announcer.index[id];
     if (!entry || !audioContext) { done(); return; }
+    let finished = false;
+    const finish = () => { if (!finished) { finished = true; done(); } };
     try {
       const source = audioContext.createBufferSource();
       source.buffer = announcer.buffer;
       source.connect(audioContext.destination);
-      source.onended = () => { if (activeClip === source) activeClip = null; done(); };
+      source.onended = () => { if (activeClip === source) activeClip = null; finish(); };
       activeClip = source;
       source.start(0, entry[0], entry[1] + 0.03);
+      // A context that stalls never fires onended; don't let that freeze the countdown.
+      setTimeout(finish, (entry[1] + 1) * 1000);
     } catch (e) {
-      done();
+      finish();
     }
   }
 
   // Plays a line's parts in order: announcer clips, names in the phone's voice.
-  // Without the announcer file (offline, failed load) the phone reads the whole line.
+  // If the announcer file isn't loaded, or audio won't start, the phone reads the whole line.
   function announce(step, opts, done) {
     if (!announcer) { speak(step.speech, opts, done); return; }
-    let i = 0;
     let stopped = false;
-    const next = () => {
-      if (stopped) return;
-      const part = step.voice[i++];
-      if (!part) { done(); return; }
-      if (part.clip) playClip(part.clip, next);
-      else speak(part.say, opts, next);
-    };
     currentAnnouncement = () => { stopped = true; };
-    next();
+    whenAudioRunning(ok => {
+      if (stopped) return;
+      if (!ok) { speak(step.speech, opts, done); return; }
+      let i = 0;
+      const next = () => {
+        if (stopped) return;
+        const part = step.voice[i++];
+        if (!part) { done(); return; }
+        if (part.clip) playClip(part.clip, next);
+        else speak(part.say, opts, next);
+      };
+      next();
+    });
   }
   let currentAnnouncement = null;
 
@@ -637,9 +659,13 @@
 
     const winnerName = winners.map(p => escapeHtml(nameOf(p))).join(' & ');
     const sound = state.soundEnabled;
+    // Wake the audio engine inside this tap: iOS only resumes a paused context
+    // during a user gesture (the second game used to lose the announcer).
+    if (sound) ensureAudio();
 
     const overlay = document.createElement('div');
-    overlay.className = 'celebration-overlay revealing';
+    // Big groups get a smaller header so more of the list fits.
+    overlay.className = `celebration-overlay revealing${sorted.length > 5 ? ' crowded' : ''}`;
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-label', 'Final results');
 
@@ -662,11 +688,14 @@
         <div class="celebration-label">${winners.length > 1 ? 'Tied!' : 'Wins!'}</div>
         <div class="celebration-score">${winningScore}</div>
         <div class="celebration-standings">${standingsHtml}</div>
+      </div>
+      <div class="celebration-actions">
         <button class="celebration-btn btn-skip-reveal" aria-label="Skip to the winner">Skip</button>
         <div class="celebration-buttons">
-          <button class="celebration-btn btn-undo-end">Undo</button>
-          <button class="celebration-btn btn-rematch">Rematch</button>
-          <button class="celebration-btn btn-new-game-end">New Game</button>
+          <button class="celebration-btn btn-undo-end" aria-label="Undo end of game">Undo</button>
+          <button class="celebration-btn btn-replay" aria-label="Replay the countdown">Replay</button>
+          <button class="celebration-btn btn-rematch" aria-label="Rematch with the same players">Rematch</button>
+          <button class="celebration-btn btn-new-game-end" aria-label="New game">New Game</button>
         </div>
       </div>
     `;
@@ -709,6 +738,8 @@
       finished = true;
       overlay.classList.remove('revealing', 'drumrolling');
       overlay.classList.add('finished');
+      // Back to the top for the winner.
+      try { overlay.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' }); } catch (e) { overlay.scrollTop = 0; }
       overlay.querySelectorAll('.celebration-standing-row').forEach(row => row.classList.remove('pending'));
       if (!prefersReducedMotion()) startConfetti(document.getElementById('confetti-canvas'));
       playWinnerFanfare();
@@ -725,7 +756,12 @@
       if (step.kind === 'place') {
         step.ids.forEach(id => {
           const row = overlay.querySelector(`.celebration-standing-row[data-id="${CSS.escape(id)}"]`);
-          if (row) { row.classList.remove('pending'); row.classList.add('revealed'); }
+          if (row) {
+            row.classList.remove('pending');
+            row.classList.add('revealed');
+            // Long lists: keep the place being announced on screen.
+            try { row.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }); } catch (e) { /* old browsers */ }
+          }
         });
         setCaption(step.caption);
         playRevealSound();
@@ -783,6 +819,12 @@
     });
 
     overlay.querySelector('.btn-undo-end').addEventListener('click', close);
+
+    // Same standings, countdown from the top. The tap also wakes the audio.
+    overlay.querySelector('.btn-replay').addEventListener('click', () => {
+      close();
+      endGame();
+    });
 
     overlay.querySelector('.btn-rematch').addEventListener('click', () => {
       close();

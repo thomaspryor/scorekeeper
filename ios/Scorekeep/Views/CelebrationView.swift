@@ -69,13 +69,15 @@ struct CelebrationView: View {
                 // The header stays put while a long list scrolls beneath it, so the
                 // announcement is always readable. Both headers share the same slot.
                 ZStack(alignment: .top) {
-                    winnerHeader
-                        .opacity(finished ? 1 : 0)
-                        .scaleEffect(finished || reduceMotion ? 1 : 0.6)
-                        .accessibilityHidden(!finished)
-                    // Removed (not hidden) once finished: the drum's endless shake
-                    // must stop, or the app never goes idle (the UI test waits on that).
-                    if !finished {
+                    if finished {
+                        winnerHeader
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                    } else {
+                        // .hidden() holds the winner's space without showing it or exposing
+                        // it to VoiceOver (opacity 0 still let "Wins!" be read early).
+                        winnerHeader.hidden()
+                        // Removed (not hidden) once finished: the drum's endless shake
+                        // must stop, or the app never goes idle (the UI test waits on that).
                         countdownHeader
                             .transition(.opacity)
                     }
@@ -128,19 +130,17 @@ struct CelebrationView: View {
     /// One slim row of buttons pinned under the list, so it never crowds the standings.
     /// Skip takes the same spot during the countdown.
     private var actionBar: some View {
-        ZStack {
-            HStack(spacing: 8) {
-                celebrationButton("Back", action: onBack)
-                celebrationButton("Replay", action: replay)
-                    .accessibilityHint("Plays the countdown again")
-                celebrationButton("Rematch", action: onRematch)
-                celebrationButton("New Game", action: onNewGame)
-            }
-            .opacity(finished ? 1 : 0)
-            .allowsHitTesting(finished)
-            .accessibilityHidden(!finished)
-
-            if !finished {
+        // Both rows are the same height, so swapping them moves nothing.
+        Group {
+            if finished {
+                HStack(spacing: 8) {
+                    celebrationButton("Back", action: onBack)
+                    celebrationButton("Replay", action: replay)
+                        .accessibilityHint("Plays the countdown again")
+                    celebrationButton("Rematch", action: onRematch)
+                    celebrationButton("New Game", action: onNewGame)
+                }
+            } else {
                 celebrationButton("Skip", action: skip)
                     .accessibilityHint("Shows the winner now")
             }

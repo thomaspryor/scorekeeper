@@ -46,6 +46,7 @@ final class ScorekeepUITests: XCTestCase {
         // The end screen counts down from last place before crowning the winner.
         app.buttons["End game and show winner"].tap()
         XCTAssertTrue(app.buttons["Skip"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Wins!"].exists, "the winner stays hidden during the countdown")
         let secondPlace = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'In second place'")).firstMatch
         XCTAssertTrue(secondPlace.waitForExistence(timeout: 10), "the countdown announces second place")
         XCTAssertTrue(app.staticTexts["Wins!"].waitForExistence(timeout: 15))
